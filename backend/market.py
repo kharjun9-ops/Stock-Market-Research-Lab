@@ -1,0 +1,299 @@
+import csv
+import json
+import logging
+import math
+import statistics
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock, Thread
+from urllib.parse import quote as url_quote, urlencode
+from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo
+
+NSE = "https://www.nseindia.com"
+MARKET_API = f"{NSE}/api/NextApi/apiClient/marketWatchApi"
+IST = ZoneInfo("Asia/Kolkata")
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "*/*",
+    "Accept-Language": "en-IN,en;q=0.9",
+    "Referer": f"{NSE}/market-data/live-equity-market",
+}
+SECTORS = {
+    "Automobile and Auto Components": "Automotive",
+    "Fast Moving Consumer Goods": "FMCG",
+    "Oil Gas & Consumable Fuels": "Energy",
+    "Information Technology": "Technology",
+    "Telecommunication": "Telecom",
+    "Construction Materials": "Materials",
+}
+INDEXES = {
+    "NIFTY 50": "Nifty 50", "NIFTY BANK": "Nifty Bank", "NIFTY IT": "Nifty IT",
+    "INDIA VIX": "India VIX",
+}
+
+with Path(__file__).with_name("companies.csv").open(newline="", encoding="utf-8") as source:
+    COMPANIES = {}
+    for row in csv.DictReader(source):
+        name = row["Company Name"].removesuffix(" Ltd.")
+        symbol = row["Symbol"]
+        COMPANIES[symbol] = {"symbol": symbol, "name": name, "sector": SECTORS.get(row["Industry"], row["Industry"])}
+
+state = {"stocks": {}, "indices": {}, "phase": "unknown", "checked_at": None}
+chart_cache = {}
+chart_lock = Lock()
+
+
+def get(url):
+    with urlopen(Request(url, headers=HEADERS), timeout=10) as response:
+        return response.read(3_000_000)
+
+
+def get_json(url, **params):
+    return json.loads(get(url + ("?" + urlencode(params) if params else "")))
+
+
+def epoch(value):
+    if not value:
+        return None
+    for form in ("%Y-%m-%d %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%d-%b-%Y %H:%M"):
+        try:
+            return int(datetime.strptime(value, form).replace(tzinfo=IST).timestamp())
+        except ValueError:
+            pass
+    return None
+
+
+def number(value):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def read_quote(row, updated_at=None):
+    return {
+        "price": number(row.get("lastPrice", row.get("last"))),
+        "change": number(row.get("change", row.get("variation"))),
+        "percent": number(row.get("pChange", row.get("percentChange"))),
+        "previous_close": number(row.get("previousClose")),
+        "open": number(row.get("open")),
+        "high": number(row.get("dayHigh", row.get("high"))),
+        "low": number(row.get("dayLow", row.get("low"))),
+        "volume": number(row.get("totalTradedVolume")),
+        "high_52w": number(row.get("yearHigh")),
+        "low_52w": number(row.get("yearLow")),
+        "updated_at": epoch(row.get("lastUpdateTime")) or updated_at,
+    }
+
+
+def update_market():
+    global state
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = {
+            "stocks": pool.submit(get_json, MARKET_API, functionName="getIndicesData", symbol="NIFTY 50"),
+            "indices": pool.submit(get_json, f"{NSE}/api/allIndices"),
+            "phase": pool.submit(get_json, f"{NSE}/api/marketStatus"),
+        }
+        snapshot = {**state}
+        for kind, job in jobs.items():
+            try:
+                payload = job.result()
+                if kind == "stocks":
+                    rows = payload["data"]["data"]
+                    quotes = {}
+                    for row in rows:
+                        symbol = row["symbol"]
+                        quote = read_quote(row)
+                        previous = state["stocks"].get(symbol, {})
+                        if quote["price"] is not None and (quote["updated_at"] or 0) >= (previous.get("updated_at") or 0):
+                            quotes[symbol] = quote
+                    if not quotes:
+                        raise ValueError("no usable current quotes")
+                    snapshot["stocks"] = {**state["stocks"], **quotes}
+                    if "NIFTY 50" in snapshot["stocks"]:
+                        current = snapshot["stocks"]["NIFTY 50"]
+                        snapshot["indices"] = {**snapshot["indices"], "NIFTY 50": current}
+                elif kind == "indices":
+                    updated = epoch(payload.get("timestamp"))
+                    indices = {**snapshot["indices"]}
+                    for row in payload["data"]:
+                        symbol = row["index"]
+                        quote = read_quote(row, updated)
+                        if symbol in INDEXES and quote["price"] is not None and (quote["updated_at"] or 0) > (indices.get(symbol, {}).get("updated_at") or 0):
+                            indices[symbol] = quote
+                    snapshot["indices"] = indices
+                else:
+                    session = next(row for row in payload["marketState"] if row["market"] == "Capital Market")
+                    session_time = epoch(session.get("tradeDate"))
+                    if session_time and abs(time.time() - session_time) < 7 * 86_400:
+                        snapshot["phase"] = "open" if session["marketStatus"].strip().lower() == "open" else "closed"
+                        snapshot["phase_date"] = datetime.fromtimestamp(session_time, IST).date()
+                    else:
+                        snapshot["phase"] = "unknown"
+            except (OSError, ValueError, KeyError, StopIteration, TypeError) as error:
+                logging.warning("NSE %s refresh: %s", kind, error)
+    snapshot["checked_at"] = int(time.time())
+    state = snapshot
+
+
+def same_session(left, right):
+    if not left or not right:
+        return False
+    return datetime.fromtimestamp(left, IST).date() == datetime.fromtimestamp(right, IST).date()
+
+
+def market_snapshot():
+    current = state
+    stocks = [{**company, **current["stocks"].get(symbol, {})} for symbol, company in COMPANIES.items()]
+    indices = [{"symbol": symbol, "name": name, **current["indices"].get(symbol, {})} for symbol, name in INDEXES.items()]
+    latest = max((stock.get("updated_at") or 0 for stock in stocks), default=0) or None
+    phase = current["phase"]
+    now = datetime.now(IST)
+    phase_date = current.get("phase_date")
+    if phase == "open" and (phase_date != now.date() or now.hour * 60 + now.minute >= 15 * 60 + 30):
+        phase = "unknown"
+    if latest is None:
+        status = "connecting" if current["checked_at"] is None else "unavailable"
+    elif phase == "open":
+        status = "live" if time.time() - latest < 180 else "delayed"
+    else:
+        status = "closed" if phase == "closed" else "snapshot"
+    comparable = [stock for stock in stocks if same_session(stock.get("updated_at"), latest) and stock.get("percent") is not None]
+    return {
+        "stocks": stocks, "indices": indices, "updated_at": latest, "status": status, "source": "NSE",
+        "checked_at": current["checked_at"],
+        "breadth": {
+            "up": sum(stock["percent"] > 0 for stock in comparable),
+            "down": sum(stock["percent"] < 0 for stock in comparable),
+            "flat": sum(stock["percent"] == 0 for stock in comparable),
+            "quoted": len(comparable),
+        },
+    }
+
+
+RANGES = {"1D": ("1d", "5m"), "5D": ("5d", "30m"), "1M": ("1mo", "1d"), "6M": ("6mo", "1d"), "1Y": ("1y", "1wk")}
+
+
+def history(symbol, period):
+    key = (symbol, period)
+    ttl = 40 if period == "1D" else 120
+    with chart_lock:
+        existing = chart_cache.get(key)
+    if existing and time.monotonic() - existing[0] < ttl:
+        return existing[1]
+    try:
+        result = nse_history(symbol) if period == "1D" else yahoo_history(symbol, period)
+    except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
+        logging.info("Primary chart %s %s: %s", symbol, period, error)
+        try:
+            result = yahoo_history(symbol, period) if period == "1D" else None
+        except (ValueError, OSError, TypeError, KeyError, IndexError) as fallback:
+            logging.info("Secondary chart %s %s: %s", symbol, period, fallback)
+            result = None
+    if result is None or not result["points"]:
+        return {**existing[1], "cached": True} if existing else {"points": [], "source": None}
+    with chart_lock:
+        chart_cache[key] = (time.monotonic(), result)
+    return result
+
+
+def nse_history(symbol):
+    quote = state["stocks"].get(symbol, {})
+    payload = get_json(MARKET_API, functionName="getSymbolgraphData", identifier=f"{symbol}EQN", flag="1D")
+    # This endpoint encodes exchange wall time in the UTC timestamp field.
+    points = {}
+    for item in payload["grapthData"]:
+        if len(item) < 3 or item[2] != "NM":
+            continue
+        wall_time = datetime.fromtimestamp(item[0] / 1000, timezone.utc).replace(tzinfo=IST)
+        price = number(item[1])
+        if price and wall_time.timestamp() <= time.time() + 60:
+            points[int(wall_time.timestamp())] = price
+    if not points:
+        return yahoo_history(symbol, "1D")
+    previous = number(payload.get("closePrice")) or quote.get("previous_close")
+    return {"points": sorted(points.items()), "source": "NSE", "previous_close": previous}
+
+
+def yahoo_history(symbol, period):
+    date_range, interval = RANGES[period]
+    payload = get_json(f"https://query1.finance.yahoo.com/v8/finance/chart/{url_quote(symbol)}.NS", range=date_range, interval=interval)
+    series = payload["chart"]["result"][0]
+    closes = series["indicators"]["quote"][0]["close"]
+    points = [[stamp, price] for stamp, price in zip(series.get("timestamp", []), closes) if number(price) is not None]
+    return {"points": points, "source": "Yahoo Finance", "previous_close": number(series["meta"].get("chartPreviousClose"))}
+
+
+def explain(symbol, articles):
+    current = state
+    quote = current["stocks"].get(symbol, {})
+    move = quote.get("percent")
+    updated_at = quote.get("updated_at")
+    sector = COMPANIES[symbol]["sector"]
+    relevant = []
+    for article in articles:
+        impact = next((entry for entry in article["impacts"] if entry["symbol"] == symbol), None)
+        if impact:
+            story = {key: article[key] for key in ("id", "title", "publisher", "published_at")}
+            if (
+                impact["direction"] in ("Upside", "Downside", "Mixed")
+                and same_session(article["published_at"], updated_at)
+                and article["published_at"] <= updated_at
+            ):
+                story["impact"] = impact
+            relevant.append(story)
+        if len(relevant) == 3:
+            break
+    result = {"quote": quote, "sector": sector, "stories": relevant, "factors": []}
+    if move is None:
+        result["summary"] = "Waiting for an NSE quote to compare this stock with its previous close and the broader market."
+        return result
+    result["direction"] = "up" if move > 0 else "down" if move < 0 else "flat"
+    direction = {"up": "higher", "down": "lower", "flat": "unchanged"}[result["direction"]]
+    benchmark = current["indices"].get("NIFTY 50", {})
+    broad = benchmark.get("percent")
+    if broad is not None and same_session(updated_at, benchmark.get("updated_at")):
+        delta = move - broad
+        result["factors"].append({
+            "name": "Nifty 50 comparison", "value": round(delta, 2),
+            "detail": f"Nifty 50 moved {broad:+.2f}% in the same session.",
+        })
+    peers = [
+        row["percent"] for peer, row in current["stocks"].items()
+        if peer != symbol and COMPANIES.get(peer, {}).get("sector") == sector
+        and row.get("percent") is not None and same_session(row.get("updated_at"), updated_at)
+    ]
+    if len(peers) >= 2:
+        median = statistics.median(peers)
+        result["factors"].append({
+            "name": "Sector peer comparison", "value": round(move - median, 2),
+            "detail": f"Median move across {len(peers)} other tracked {sector.lower()} stocks was {median:+.2f}%.",
+        })
+        if move * median > 0 and abs(move - median) < 0.7:
+            context = "Its move broadly tracks the sector peers, suggesting a possible sector-wide influence."
+        elif abs(move - median) >= 0.5:
+            context = f"It is moving {'stronger' if move > median else 'weaker'} than its tracked sector peers."
+        else:
+            context = "The sector peer comparison shows limited evidence of a broad move."
+    elif result["factors"]:
+        delta = result["factors"][0]["value"]
+        context = "It is tracking the broader index closely." if abs(delta) < 0.15 else f"It is {'outperforming' if delta > 0 else 'underperforming'} the Nifty 50."
+    else:
+        context = "Comparable market data is currently unavailable."
+    result["summary"] = f"{symbol} is {direction} versus its previous close. {context}"
+    return result
+
+
+def start_loop(task, seconds):
+    def run():
+        while True:
+            try:
+                task()
+            except Exception:
+                logging.exception("Refresh failed for %s", task.__name__)
+            time.sleep(seconds)
+    Thread(target=run, name=task.__name__, daemon=True).start()
