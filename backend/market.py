@@ -4,6 +4,7 @@ import logging
 import math
 import statistics
 import time
+from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -185,27 +186,34 @@ def history(symbol, period):
         existing = chart_cache.get(key)
     if existing and time.monotonic() - existing[0] < ttl:
         return existing[1]
-    try:
-        result = nse_history(symbol) if period == "1D" else yahoo_history(symbol, period)
-    except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
-        logging.info("Primary chart %s %s: %s", symbol, period, error)
+    for provider in (nse_history, yahoo_history):
         try:
-            result = yahoo_history(symbol, period) if period == "1D" else None
-        except (ValueError, OSError, TypeError, KeyError, IndexError) as fallback:
-            logging.info("Secondary chart %s %s: %s", symbol, period, fallback)
-            result = None
-    if result is None or not result["points"]:
-        return {**existing[1], "cached": True} if existing else {"points": [], "source": None}
-    with chart_lock:
-        chart_cache[key] = (time.monotonic(), result)
-    return result
+            result = provider(symbol, period)
+            if not result["points"]:
+                continue
+        except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
+            logging.info("Chart %s %s via %s: %s", symbol, period, provider.__name__, error)
+            continue
+        with chart_lock:
+            chart_cache[key] = (time.monotonic(), result)
+        return result
+    return {**existing[1], "cached": True} if existing else {"points": [], "source": None}
 
 
-def nse_history(symbol):
-    quote = state["stocks"].get(symbol, {})
-    payload = get_json(MARKET_API, functionName="getSymbolgraphData", identifier=f"{symbol}EQN", flag="1D")
-    # This endpoint encodes exchange wall time in the UTC timestamp field.
+def six_month_cutoff(timestamp):
+    end = datetime.fromtimestamp(timestamp, IST)
+    year, month_index = divmod(end.year * 12 + end.month - 1 - 6, 12)
+    month = month_index + 1
+    return end.replace(year=year, month=month, day=min(end.day, monthrange(year, month)[1])).timestamp()
+
+
+def nse_history(symbol, period):
+    # NSE exposes a month and a year of daily history. Slice those series for
+    # the five-session and six-month views.
+    flag = "1D" if period == "1D" else "1M" if period in ("5D", "1M") else "1Y"
+    payload = get_json(MARKET_API, functionName="getSymbolgraphData", identifier=f"{symbol}EQN", flag=flag)
     points = {}
+    # This endpoint encodes exchange wall time in the UTC timestamp field.
     for item in payload["grapthData"]:
         if len(item) < 3 or item[2] != "NM":
             continue
@@ -213,10 +221,17 @@ def nse_history(symbol):
         price = number(item[1])
         if price and wall_time.timestamp() <= time.time() + 60:
             points[int(wall_time.timestamp())] = price
-    if not points:
-        return yahoo_history(symbol, "1D")
-    previous = number(payload.get("closePrice")) or quote.get("previous_close")
-    return {"points": sorted(points.items()), "source": "NSE", "previous_close": previous}
+    series = sorted(points.items())
+    if period == "5D":
+        series = series[-5:]
+    elif period == "6M" and series:
+        cutoff = six_month_cutoff(series[-1][0])
+        series = [point for point in series if point[0] >= cutoff]
+    previous = number(payload.get("closePrice")) or state["stocks"].get(symbol, {}).get("previous_close")
+    return {
+        "points": series, "source": "NSE", "previous_close": previous,
+        "interval": "intraday" if period == "1D" else "daily",
+    }
 
 
 def yahoo_history(symbol, period):

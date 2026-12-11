@@ -31,7 +31,7 @@ function useChart(symbol, period) {
   return resource?.key === key ? resource : null;
 }
 
-function Chart({ points, period, reference, symbol }) {
+function Chart({ points, period, reference, symbol, interval }) {
   const container = useRef(null);
   const [width, setWidth] = useState(620);
   const [hover, setHover] = useState(null);
@@ -63,6 +63,9 @@ function Chart({ points, period, reference, symbol }) {
   const axisDate = new Intl.DateTimeFormat('en-IN', period === '1D' ?
     { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false } :
     { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' });
+  const sessionDate = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
+  });
   const active = Number.isInteger(hover) ? points[Math.min(hover, points.length - 1)] : null;
   const activeX = active && x(active[0]);
 
@@ -116,7 +119,7 @@ function Chart({ points, period, reference, symbol }) {
       </g>}
     </svg>
     {active && <div className="chart-tooltip" role="status" style={{ left: Math.min(width - 154, Math.max(6, activeX + 10)) }}>
-      <span>{period === '1D' ? timeLabel(active[0]) : dateLabel(active[0])}</span>
+      <span>{period === '1D' ? timeLabel(active[0]) : interval === 'daily' ? sessionDate.format(active[0] * 1000) : dateLabel(active[0])}</span>
       <strong>₹{format(active[1])}</strong>
     </div>}
   </div>;
@@ -145,7 +148,7 @@ function StockChart({ company, isSaved, toggleSave }) {
         {PERIODS.map(item => <button type="button" key={item} aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
     </div>
-    {data?.points.length ? <Chart key={period} points={data.points} period={period}
+    {data?.points.length ? <Chart key={period} points={data.points} period={period} interval={data.interval}
       reference={period === '1D' ? data.previous_close : null} symbol={company.symbol} /> :
       <div className="chart-empty"><ChartNoAxesCombined size={27} /><span>{resource ? 'Chart data unavailable' : 'Loading price history…'}</span></div>}
     <div className="chart-foot">

@@ -17,7 +17,7 @@ Open `http://localhost:3000`. The Python server needs outbound HTTPS access to t
 ## Data and analysis
 
 - NSE provides quotes, market status and intraday data. Python checks for quotes every 40 seconds and retains the last successful snapshot through temporary outages. The dashboard shows exchange timestamps in IST and identifies delayed quotes or the latest snapshot.
-- Longer chart periods use Yahoo Finance. The chart identifies its provider.
+- NSE supplies intraday and daily chart history. The 5D range shows the last five trading sessions at daily resolution. Yahoo Finance provides fallback history when an NSE chart is unavailable. The chart identifies its provider.
 - Daily returns compare the latest quote with the prior close. Relative performance compares percentage-point changes with the Nifty 50 and, if at least two comparable quotes exist, the median return of other tracked stocks in the same sector. Related coverage gives additional context.
 - The reader shows the publisher’s headline and RSS excerpt, an outbound article link, and a rule-based assessment of the potential impact on matched stocks. The rules consider explicit earnings, guidance, order, approval, regulatory and brokerage language. The reader reports uncertainty when those signals are absent or mixed.
 - The constituent list is a fixed snapshot from NSE Indices. Replace `backend/companies.csv` with the latest official file when the index changes and review the news matching aliases for new symbols.
