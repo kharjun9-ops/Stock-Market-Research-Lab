@@ -6,7 +6,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import market, news
+from . import market, news, forecast
 
 DIST = Path(__file__).resolve().parents[1] / "dist"
 
@@ -35,6 +35,9 @@ class ResearchHandler(SimpleHTTPRequestHandler):
             parts = request.path.removeprefix("/api/stocks/").split("/")
             symbol = unquote(parts[0]).upper()
             if symbol in market.COMPANIES:
+                if parts[1:] == ["forecast"]:
+                    self.json_response(forecast.predict(symbol))
+                    return
                 if parts[1:] == ["analysis"]:
                     self.json_response(market.explain(symbol, news.snapshot()["articles"]))
                     return

@@ -718,3 +718,12 @@ tbody tr.selected-row td:first-child { box-shadow: inset 2px 0 var(--accent); }
   .news-toolbar label.selectbox { min-width: 95px; }
   .related-heading > a, .filter-reset, .impact-link { min-height: 44px; }
 }
+
+.forecast { padding: clamp(16px, 2vw, 26px); margin-bottom: 22px; }
+.forecast-body { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,285px),1fr)); gap: 28px; margin-top: 20px; }
+.forecast h3 { font: 600 23px var(--display); margin: 10px 0; }
+.forecast p { font-size: 13px; margin: 10px 0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+.forecast small, .forecast b { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.forecast b { color: var(--accent-light); }
+.score-track { height: 5px; background: var(--negative); overflow:hidden; border-radius: 3px; }
+.score-track div { height:100%; background:var(--positive); }

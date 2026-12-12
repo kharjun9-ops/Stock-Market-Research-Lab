@@ -377,9 +377,43 @@ export default function MarketPage({ market, navigate, stock, selectStock }) {
         {market?.status === 'unavailable' ? 'Market data is temporarily unavailable.' : 'Connecting to the NSE market feed…'}
       </div>}
     </div>
+    {selected && <Forecast key={selected.symbol} symbol={selected.symbol} />}
     <StockTable companies={companies} selected={selected?.symbol} onSelect={onSelect} watchlist={watchlist} toggleSave={toggleSave} />
     <div className="market-footnote"><span>NSE quotes refresh about every 40 seconds during this session. All timestamps use IST.</span>
       <Link to={stockNews || '/news'} onNavigate={navigate}>{selected ? `News for ${selected.symbol}` : 'Read market news'} <ArrowRight size={15} /></Link>
     </div>
   </main>;
+}
+
+function Forecast({ symbol }) {
+  const { data, error } = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/forecast`, 120_000);
+  const percent = value => (100 * value).toFixed(1) + '%';
+  return <section className="panel forecast">
+    <div className="panel-title"><span className="panel-icon"><ChartNoAxesCombined size={17} /></span>
+      <h2>Next session · {symbol}</h2></div>
+    {error || !data || data.message ? <p>{error ? 'Forecast unavailable. Retrying automatically.' :
+      data?.message || 'Training XGBoost on completed sessions…'}</p> :
+      <div className="forecast-body">
+        <div>
+          <small>XGBoost · Close after {data.as_of}</small>
+          <h3>{Math.abs(data.up - .5) < .05 ? 'No clear direction' : data.up > .5 ? 'Leans higher' : 'Leans lower or flat'}</h3>
+          <div className="score-track"><div style={{ width: percent(data.up) }} /></div>
+          <p>Higher {percent(data.up)} · Lower or flat {percent(1 - data.up)}</p>
+          <small>Compared with ₹{format(data.close)} · {data.source} · Uncalibrated scores</small>
+        </div>
+        <div>
+          <small>What influenced the score</small>
+          {data.factors.map(f => <p key={f.name}>{f.name} {percent(f.value)}
+            <strong className={tone(f.effect)}>{f.effect > 0 ? '↑ Higher' : '↓ Lower'}</strong></p>)}
+          <small>Arrows show how each input shifted the model’s estimate.</small>
+        </div>
+        <div>
+          <small>Last {data.tested} held-out sessions</small>
+          <p>Correct calls <strong>{data.correct} / {data.tested}</strong></p>
+          <p>Majority baseline <strong>{data.baseline} / {data.tested}</strong></p>
+          {data.correct <= data.baseline && <b>Didn’t beat the baseline. </b>}
+          <small>Baseline always picks the most common training outcome. Final fit uses {data.samples} examples. Research only.</small>
+        </div>
+      </div>}
+  </section>;
 }

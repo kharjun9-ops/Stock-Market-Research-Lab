@@ -7,6 +7,7 @@ RIFT covers the 50 NSE-listed companies in the Nifty 50 constituent file bundled
 Requires Node.js 20 or later and Python 3.11 or later. On systems that lack the IANA timezone database, install the Python `tzdata` package.
 
 ```sh
+python -m pip install -r requirements.txt
 npm ci
 npm run build
 python -m backend.server
@@ -21,3 +22,11 @@ Open `http://localhost:3000`. The Python server needs outbound HTTPS access to t
 - Daily returns compare the latest quote with the prior close. Relative performance compares percentage-point changes with the Nifty 50 and, if at least two comparable quotes exist, the median return of other tracked stocks in the same sector. Related coverage gives additional context.
 - The reader shows the publisher’s headline and RSS excerpt, an outbound article link, and a rule-based assessment of the potential impact on matched stocks. The rules consider explicit earnings, guidance, order, approval, regulatory and brokerage language. The reader reports uncertainty when those signals are absent or mixed.
 - The constituent list is a fixed snapshot from NSE Indices. Replace `backend/companies.csv` with the latest official file when the index changes and review the news matching aliases for new symbols.
+
+## Next-session forecast
+
+GET /api/stocks/RELIANCE/forecast fits CPU XGBoost on demand per stock using one year of daily prices. The Docker build targets Linux x86-64 with libgomp. Use Python 3.12 there. Results are reused while the close series stays unchanged. The UI checks every two minutes. Today's price is excluded until 16:00 IST. During trading the target is that session's close relative to the previous completed close.
+
+At least 150 observations are required. Each row uses 1/5/20-session returns, 10-session return volatility and deviation from the 20-session mean. The label is 1 for a strictly higher following close, otherwise 0. The last 50 labels are evaluated chronologically with a frozen earlier model at a 0.5 threshold against the training majority. Then all labeled rows train the forecast. Tree SHAP contributions rank inputs by absolute log-odds effect. Scores between 45% and 55% are displayed as inconclusive. These are uncalibrated model outputs. Missing sessions, corporate actions and short histories can distort results. No news or intraday inputs are used.
+
+Run tests with python -m unittest backend.test_forecast.
