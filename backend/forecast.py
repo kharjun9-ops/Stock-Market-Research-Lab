@@ -2,6 +2,10 @@
 from datetime import datetime
 from functools import lru_cache
 from threading import Lock
+import sqlite3
+import os
+import json
+import hashlib
 
 import numpy as np
 import xgboost as xgb
@@ -11,9 +15,42 @@ from . import market
 FEATURES = ("1-day return", "5-day return", "20-day return",
             "10-day volatility", "Gap to 20-day average")
 training = Lock()
+DB_PATH = os.environ.get("RIFT_AUDIT_DB", "/tmp/rift-forecast-audit.sqlite3")
+MODEL_VERSION = "xgb-direction-v1"
+
+def audit_connection():
+    con = sqlite3.connect(DB_PATH, timeout=10)
+    con.execute("""CREATE TABLE IF NOT EXISTS forecasts (
+      id INTEGER PRIMARY KEY, symbol TEXT, as_of TEXT, created_at TEXT,
+      model_version TEXT, close REAL, probability REAL, features TEXT,
+      explanation TEXT, actual_close REAL, actual_up INTEGER,
+      UNIQUE(symbol, as_of, model_version))""")
+    return con
+
+def record(symbol, result, factors):
+    with audit_connection() as con:
+        con.execute("INSERT OR IGNORE INTO forecasts(symbol,as_of,created_at,model_version,close,probability,features,explanation) VALUES(?,?,?,?,?,?,?,?)",
+                    (symbol, result["as_of"], datetime.now(market.IST).isoformat(), MODEL_VERSION,
+                     result["close"], result["up"], json.dumps(result["feature_values"], sort_keys=True), json.dumps(factors, sort_keys=True)))
+
+def history(symbol, limit=30):
+    with audit_connection() as con:
+        rows=con.execute("SELECT id,as_of,created_at,model_version,close,probability,features,explanation,actual_close,actual_up FROM forecasts WHERE symbol=? ORDER BY id DESC LIMIT ?",(symbol,limit)).fetchall()
+    fields=("id","as_of","created_at","model_version","close","probability","features","explanation","actual_close","actual_up")
+    return [dict(zip(fields,row)) for row in rows]
+
+def settle(symbol, closes):
+    with audit_connection() as con:
+        rows=con.execute("SELECT id,as_of,close FROM forecasts WHERE symbol=? AND actual_up IS NULL",(symbol,)).fetchall()
+        for row_id, as_of, close in rows:
+            next_close=next((price for day,price in closes if day > as_of),None)
+            if next_close is not None:
+                con.execute("UPDATE forecasts SET actual_close=?,actual_up=? WHERE id=?",(next_close,int(next_close>close),row_id))
+
 
 
 def features(prices):
+    prices = np.asarray(prices, dtype=float)
     rows = []
     for i in range(20, len(prices)):
         window = prices[i-20:i+1]
@@ -75,5 +112,27 @@ def predict(symbol):
         return {"message": "Waiting for refreshed daily history."}
     with training:
         result = fit(tuple(daily.values()))
-    return {**result, "symbol": symbol, "source": history["source"],
-            "as_of": last.isoformat(), "close": daily[last]}
+    answer = {**result, "symbol": symbol, "source": history["source"],
+              "as_of": last.isoformat(), "close": daily[last], "model_version": MODEL_VERSION,
+              "feature_values": dict(zip(FEATURES, [float(v) for v in features(tuple(daily.values()))[-1]]))}
+    if "up" in answer:
+        record(symbol, answer, answer["factors"])
+        settle(symbol, [(day.isoformat(), price) for day, price in daily.items()])
+    return answer
+
+
+def risk(symbol):
+    history_data = market.history(symbol, "1Y")
+    points = sorted(history_data.get("points", []))
+    prices = np.asarray([p for _, p in points if p and p > 0], dtype=float)
+    if len(prices) < 30:
+        return {"message": "Need at least 30 daily prices to assess risk."}
+    returns=np.diff(prices)/prices[:-1]
+    vol=float(returns[-20:].std()*np.sqrt(252))
+    downside=float(np.sqrt(np.mean(np.minimum(returns[-60:],0)**2))*np.sqrt(252))
+    drawdown=float(prices[-1]/np.max(prices[-60:])-1)
+    level="High" if vol >= .45 or drawdown <= -.15 else "Elevated" if vol >= .30 or drawdown <= -.08 else "Moderate" if vol >= .18 else "Lower"
+    return {"symbol":symbol,"level":level,"annualized_volatility":vol,"downside_volatility":downside,
+            "drawdown_60_sessions":drawdown,"observations":len(prices),"source":history_data.get("source"),
+            "as_of":datetime.fromtimestamp(points[-1][0],market.IST).date().isoformat(),
+            "method":"20-session annualized volatility, 60-session downside volatility and drawdown"}

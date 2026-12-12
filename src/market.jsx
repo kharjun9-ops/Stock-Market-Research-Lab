@@ -415,5 +415,30 @@ function Forecast({ symbol }) {
           <small>Baseline always picks the most common training outcome. Final fit uses {data.samples} examples. Research only.</small>
         </div>
       </div>}
+    {!error && data && !data.message && <ForecastContext symbol={symbol} />}
   </section>;
+}
+
+function ForecastContext({ symbol }) {
+  const risk = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/risk`, 120_000).data;
+  const audit = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/audit`, 120_000).data;
+  const records = audit?.records || [];
+  const settled = records.filter(r => r.actual_up !== null);
+  const hitRate = settled.length ? settled.filter(r => (r.probability >= .5) === Boolean(r.actual_up)).length / settled.length : null;
+  return <div className="forecast-context">
+    <section><h3>Risk indicators</h3>{risk?.message ? <p>{risk.message}</p> : risk ? <>
+      <p><strong>{risk.level} risk</strong> · {risk.observations} daily prices through {risk.as_of}</p>
+      <p>20 session annual volatility <strong>{(risk.annualized_volatility*100).toFixed(1)}%</strong></p>
+      <p>Downside volatility <strong>{(risk.downside_volatility*100).toFixed(1)}%</strong></p>
+      <p>60 session drawdown <strong>{(risk.drawdown_60_sessions*100).toFixed(1)}%</strong></p>
+      <small>Historical risk indicators. They describe past price variation, not a loss forecast.</small>
+    </> : <p>Calculating risk indicators…</p>}</section>
+    <section><h3>Forecast record · XGBoost direction v1</h3>
+      <p>{records.length} saved forecasts · {settled.length} outcomes checked</p>
+      {hitRate !== null && <p>Observed direction accuracy <strong>{(hitRate*100).toFixed(1)}%</strong> across settled records</p>}
+      {records.slice(0,5).map(r=><p key={r.id}>{r.as_of} · {(r.probability*100).toFixed(1)}% higher · {r.actual_up === null ? 'Awaiting next close' : r.actual_up ? 'Closed higher' : 'Closed lower or flat'}</p>)}
+      {!records.length && <small>A forecast is recorded once per completed session.</small>}
+      <small>Audit is stored in SQLite. On Render, attach a persistent disk and set RIFT_AUDIT_DB to its mount path to retain records across restarts.</small>
+    </section>
+  </div>;
 }

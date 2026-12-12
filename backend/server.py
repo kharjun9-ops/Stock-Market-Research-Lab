@@ -38,6 +38,12 @@ class ResearchHandler(SimpleHTTPRequestHandler):
                 if parts[1:] == ["forecast"]:
                     self.json_response(forecast.predict(symbol))
                     return
+                if parts[1:] == ["audit"]:
+                    self.json_response({"symbol": symbol, "records": forecast.history(symbol)})
+                    return
+                if parts[1:] == ["risk"]:
+                    self.json_response(forecast.risk(symbol))
+                    return
                 if parts[1:] == ["analysis"]:
                     self.json_response(market.explain(symbol, news.snapshot()["articles"]))
                     return

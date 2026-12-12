@@ -30,3 +30,10 @@ GET /api/stocks/RELIANCE/forecast fits CPU XGBoost on demand per stock using one
 At least 150 observations are required. Each row uses 1/5/20-session returns, 10-session return volatility and deviation from the 20-session mean. The label is 1 for a strictly higher following close, otherwise 0. The last 50 labels are evaluated chronologically with a frozen earlier model at a 0.5 threshold against the training majority. Then all labeled rows train the forecast. Tree SHAP contributions rank inputs by absolute log-odds effect. Scores between 45% and 55% are displayed as inconclusive. These are uncalibrated model outputs. Missing sessions, corporate actions and short histories can distort results. No news or intraday inputs are used.
 
 Run tests with python -m unittest backend.test_forecast.
+
+
+## Risk indicators and forecast audit
+
+Market Lab adds historical risk statistics (20-session annualized volatility, 60-session downside volatility and 60-session peak drawdown) and an auditable SQLite record of forecasts, model version, date, close, features, explanation and eventual outcome. Endpoints are `/api/stocks/{symbol}/risk` and `/api/stocks/{symbol}/audit`. Records are unique per symbol, completed session and model version. The next observed daily close settles the prior record.
+
+SQLite defaults to `/tmp/rift-forecast-audit.sqlite3`, which is ephemeral on Render. For durable records, create a Render persistent disk and set `RIFT_AUDIT_DB` to a database path under the mounted disk. Risk thresholds are descriptive heuristics and not validated financial advice. The UI reports observed audit accuracy only after outcomes settle.

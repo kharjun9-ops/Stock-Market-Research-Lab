@@ -727,3 +727,8 @@ tbody tr.selected-row td:first-child { box-shadow: inset 2px 0 var(--accent); }
 .forecast b { color: var(--accent-light); }
 .score-track { height: 5px; background: var(--negative); overflow:hidden; border-radius: 3px; }
 .score-track div { height:100%; background:var(--positive); }
+.forecast-context { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:24px; margin-top:26px; padding-top:20px; border-top:1px solid var(--border); }
+.forecast-context h3 { font:600 15px var(--display); margin:0 0 12px; }
+.forecast-context p { font-size:13px; color:var(--muted); margin:8px 0; }
+.forecast-context strong { color:var(--text); }
+.forecast-context small { display:block; color:var(--soft); font-size:11px; line-height:1.6; margin-top:10px; }
