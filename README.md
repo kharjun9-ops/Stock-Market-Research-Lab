@@ -25,12 +25,27 @@ Open `http://localhost:3000`. The Python server needs outbound HTTPS access to t
 
 ## Next-session forecast
 
-GET /api/stocks/RELIANCE/forecast fits CPU XGBoost on demand per stock using one year of daily prices. The Docker build targets Linux x86-64 with libgomp. Use Python 3.12 there. Results are reused while the close series stays unchanged. The UI checks every two minutes. Today's price is excluded until 16:00 IST. During trading the target is that session's close relative to the previous completed close.
+`GET /api/stocks/RELIANCE/forecast` fits a separate XGBoost v2 model for each symbol on demand. It estimates whether the next observed trading close is strictly higher than the reference close. During trading, this means today's close relative to the prior session. Only sessions through the latest completed daily price are used. Today's prices are excluded before 16:00 IST.
 
-At least 150 observations are required. Each row uses 1/5/20-session returns, 10-session return volatility and deviation from the 20-session mean. The label is 1 for a strictly higher following close, otherwise 0. The last 50 labels are evaluated chronologically with a frozen earlier model at a 0.5 threshold against the training majority. Then all labeled rows train the forecast. Tree SHAP contributions rank inputs by absolute log-odds effect. Scores between 45% and 55% are displayed as inconclusive. These are uncalibrated model outputs. Missing sessions, corporate actions and short histories can distort results. No news or intraday inputs are used.
+The forecast combines recent NSE closes with up to five years of daily Yahoo Finance open, high, low, close and volume data and Nifty 50 history. The backend caches extended data for six hours, refreshes on a new completed date and retries missing data after 15 minutes. Confirmed NSE closes take precedence on overlaps, including special sessions. Missing auxiliary fields go to XGBoost as missing values. When only NSE is available the model can work with recent closing prices alone. It requires 150 recent closes. Check the displayed date range and sample count.
 
-Run tests with python -m unittest backend.test_forecast.
+The first 50 prices warm up 19 inputs, including multi-day returns, volatility, moving averages, 14-session RSI with simple sums, normalized MACD, intraday range, volume relative to the prior median and Nifty-relative returns. The final feature row has no known label and is reserved for inference. Models refit when the series changes. Scores are shrunk toward 50% and displayed as inconclusive between 45% and 55%. Tree SHAP values explain changes to the scaled log-odds. The dashboard ranks them by absolute effect. Missing inputs can also influence a decision. No news or live intraday quotes enter the model.
 
+### Evaluation
+
+Run `python -m unittest backend.test_forecast` for offline tests. With internet access run `python -m backend.benchmark > comparison.csv` to replay the latest five blocks for all 50 symbols without creating audit records. The optional `--through YYYY-MM-DD` caps dates within the available rolling feeds. Providers can revise history and older dates roll out, so reruns may differ. The CPU Docker build targets Linux x86-64.
+
+For [the saved comparison](reports/xgboost-v2.csv), we tried four pooled and two per-stock parameter configurations on five earlier 50-session blocks ending 8 December 2025. The selected per-stock model uses 40 depth-two trees, a minimum child weight of 25 on full histories and L2 regularization of 20. A shrinkage estimate of 0.27 from those earlier predictions is applied to the raw margins. It is an approximation, not a guarantee of calibration.
+
+We then froze these settings. The comparison used 50 current constituents and five consecutive blocks from 9 December 2025 to 11 December 2026. Both models refit at the start of each block. V1 uses 175 labeled rows per fit (the prior one-year setup), v2 uses expanding history. Each prediction only uses inputs available by its reference close. The 50% threshold scores every row including weak signals. The majority baseline uses the most common label in each v2 training prefix.
+
+| 12,500 forecasts | V1 | V2 | Training majority | Always higher |
+| --- | ---: | ---: | ---: | ---: |
+| Correct direction | 50.56% | 50.85% | 49.82% | 49.18% |
+| Final 50 sessions | 50.80% | 49.84% | 49.76% | 51.28% |
+| Mean squared score error (Brier) | 0.25939 | 0.24990 | | |
+
+A constant 50% score has Brier error 0.25. V2 was more accurate on 27 stocks, tied on one and less accurate on 22. The average gain is small and inconsistent. Stocks share market conditions, current constituents introduce survivorship bias, and missing sessions or corporate actions can distort results. This historical check does not establish trading profitability.
 
 ## Risk indicators and forecast audit
 

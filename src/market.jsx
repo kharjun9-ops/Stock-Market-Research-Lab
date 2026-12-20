@@ -385,9 +385,30 @@ export default function MarketPage({ market, navigate, stock, selectStock }) {
   </main>;
 }
 
+const percent = value => (100 * value).toFixed(1) + '%';
+
+function ForecastDrivers({ factors }) {
+  if (!factors.length) return <small>No input moved this score away from the model baseline.</small>;
+  const driver = f => <div className="forecast-driver" key={f.name}>
+    <p>{f.name} {f.value == null ? '· Missing' : f.name === '14-day RSI' ? (f.value * 100).toFixed(1) : percent(f.value)}
+      <strong className={tone(f.effect)}>{f.effect > 0 ? '↑ Higher' : '↓ Lower'}</strong></p>
+    <div className="driver-track"><div style={{
+      width: percent(Math.abs(f.effect / factors[0].effect)),
+      background: f.effect > 0 ? 'var(--positive)' : 'var(--negative)',
+    }} /></div>
+  </div>;
+  return <div>
+    <small>What influenced the score</small>
+    {factors.slice(0, 3).map(driver)}
+    {factors.length > 3 && <details><summary>Show {factors.length - 3} more factors</summary>
+      {factors.slice(3).map(driver)}</details>}
+    <small>Bar lengths compare the size of each SHAP contribution. Arrows show how it shifted the score.</small>
+  </div>;
+}
+
 function Forecast({ symbol }) {
   const { data, error } = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/forecast`, 120_000);
-  const percent = value => (100 * value).toFixed(1) + '%';
+  const latest = data?.folds?.at(-1);
   return <section className="panel forecast">
     <div className="panel-title"><span className="panel-icon"><ChartNoAxesCombined size={17} /></span>
       <h2>Next session · {symbol}</h2></div>
@@ -395,36 +416,41 @@ function Forecast({ symbol }) {
       data?.message || 'Training XGBoost on completed sessions…'}</p> :
       <div className="forecast-body">
         <div>
-          <small>XGBoost · Close after {data.as_of}</small>
+          <small>XGBoost v2 · Close after {data.as_of}</small>
           <h3>{Math.abs(data.up - .5) < .05 ? 'No clear direction' : data.up > .5 ? 'Leans higher' : 'Leans lower or flat'}</h3>
           <div className="score-track"><div style={{ width: percent(data.up) }} /></div>
           <p>Higher {percent(data.up)} · Lower or flat {percent(1 - data.up)}</p>
-          <small>Compared with ₹{format(data.close)} · {data.source} · Uncalibrated scores</small>
+          <small>Relative to ₹{format(data.close)} · {data.source}</small>
+          <p>{data.samples.toLocaleString('en-IN')} training examples since {data.history_start}</p>
+          <small>Scores from 45% to 55% indicate a weak signal.
+            {data.samples < 400 && ' Limited history is available for this forecast.'}</small>
         </div>
+        <ForecastDrivers factors={data.factors} />
         <div>
-          <small>What influenced the score</small>
-          {data.factors.map(f => <p key={f.name}>{f.name} {percent(f.value)}
-            <strong className={tone(f.effect)}>{f.effect > 0 ? '↑ Higher' : '↓ Lower'}</strong></p>)}
-          <small>Arrows show how each input shifted the model’s estimate.</small>
-        </div>
-        <div>
-          <small>Last {data.tested} held-out sessions</small>
-          <p>Correct calls <strong>{data.correct} / {data.tested}</strong></p>
-          <p>Majority baseline <strong>{data.baseline} / {data.tested}</strong></p>
-          {data.correct <= data.baseline && <b>Didn’t beat the baseline. </b>}
-          <small>Baseline always picks the most common training outcome. Final fit uses {data.samples} examples. Research only.</small>
+          <small>Walk-forward accuracy · {data.tested} sessions</small>
+          <p>XGBoost <strong>{percent(data.correct / data.tested)}</strong></p>
+          <p>Training majority <strong>{percent(data.baseline / data.tested)}</strong></p>
+          <p>Always higher <strong>{percent(data.always_up / data.tested)}</strong></p>
+          {data.folds.length > 1 && <p>Latest {data.block_size} sessions <strong>{latest.correct} / {data.block_size} correct</strong></p>}
+          {data.correct <= Math.max(data.baseline, data.always_up) && <b>Didn’t beat both baselines. </b>}
+          <details><summary>How we tested</summary>
+            <small>Starting {data.test_start}, we retrained before each block of {data.block_size} sessions using only earlier outcomes.
+              We count scores above 50% as higher, including weak signals. Training majority picks the more frequent outcome in each training period.</small>
+            {data.folds.map((row, i) => <p key={i}>Block {i+1} <strong>{row.correct} / {data.block_size} correct</strong></p>)}
+            <small>Brier score {data.brier.toFixed(4)} · Lower means smaller score errors. A constant 50% scores 0.2500.</small>
+          </details>
         </div>
       </div>}
-    {!error && data && !data.message && <ForecastContext symbol={symbol} />}
+    {!error && data && !data.message && <ForecastContext symbol={symbol} version={data.model_version} />}
   </section>;
 }
 
-function ForecastContext({ symbol }) {
+function ForecastContext({ symbol, version }) {
   const risk = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/risk`, 120_000).data;
   const audit = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/audit`, 120_000).data;
-  const records = audit?.records || [];
+  const records = (audit?.records || []).filter(r => r.model_version === version);
   const settled = records.filter(r => r.actual_up !== null);
-  const hitRate = settled.length ? settled.filter(r => (r.probability >= .5) === Boolean(r.actual_up)).length / settled.length : null;
+  const hitRate = settled.length ? settled.filter(r => (r.probability > .5) === Boolean(r.actual_up)).length / settled.length : null;
   return <div className="forecast-context">
     <section><h3>Risk indicators</h3>{risk?.message ? <p>{risk.message}</p> : risk ? <>
       <p><strong>{risk.level} risk</strong> · {risk.observations} daily prices through {risk.as_of}</p>
@@ -433,12 +459,12 @@ function ForecastContext({ symbol }) {
       <p>60 session drawdown <strong>{(risk.drawdown_60_sessions*100).toFixed(1)}%</strong></p>
       <small>Historical risk indicators. They describe past price variation, not a loss forecast.</small>
     </> : <p>Calculating risk indicators…</p>}</section>
-    <section><h3>Forecast record · XGBoost direction v1</h3>
+    <section><h3>Forecast record · XGBoost direction v2</h3>
       <p>{records.length} saved forecasts · {settled.length} outcomes checked</p>
       {hitRate !== null && <p>Observed direction accuracy <strong>{(hitRate*100).toFixed(1)}%</strong> across settled records</p>}
       {records.slice(0,5).map(r=><p key={r.id}>{r.as_of} · {(r.probability*100).toFixed(1)}% higher · {r.actual_up === null ? 'Awaiting next close' : r.actual_up ? 'Closed higher' : 'Closed lower or flat'}</p>)}
       {!records.length && <small>A forecast is recorded once per completed session.</small>}
-      <small>Audit is stored in SQLite. On Render, attach a persistent disk and set RIFT_AUDIT_DB to its mount path to retain records across restarts.</small>
+      <small>Includes only saved v2 forecasts. Outcomes update when fresh closing prices arrive.</small>
     </section>
   </div>;
 }

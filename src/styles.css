@@ -732,3 +732,9 @@ tbody tr.selected-row td:first-child { box-shadow: inset 2px 0 var(--accent); }
 .forecast-context p { font-size:13px; color:var(--muted); margin:8px 0; }
 .forecast-context strong { color:var(--text); }
 .forecast-context small { display:block; color:var(--soft); font-size:11px; line-height:1.6; margin-top:10px; }
+.forecast details { margin: 12px 0; }
+.forecast summary { color: var(--accent-light); cursor: pointer; font-size: 13px; padding: 4px 0; }
+.forecast summary:hover { color: var(--text); }
+.forecast-driver p { margin-bottom: 5px; }
+.driver-track { background: var(--border); height: 3px; border-radius: 2px; overflow: hidden; }
+.driver-track div { height: 100%; }
