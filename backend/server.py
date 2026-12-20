@@ -50,7 +50,7 @@ class ResearchHandler(SimpleHTTPRequestHandler):
                 if parts[1:] == ["chart"]:
                     period = parse_qs(request.query).get("period", ["1D"])[0]
                     if period in market.RANGES:
-                        self.json_response(market.history(symbol, period))
+                        self.json_response(market.history(symbol, period, candles=parse_qs(request.query).get("style") == ["candles"]))
                     else:
                         self.json_response({"error": "Unsupported chart period"}, 400)
                     return

@@ -19,8 +19,10 @@ function useChart(symbol, period) {
     let timer;
     async function refresh() {
       try {
-        const data = await api(`/api/stocks/${encodeURIComponent(symbol)}/chart?period=${period}`, controller.signal);
-        if (!controller.signal.aborted) setResource({ key, data });
+        const data = await api(`/api/stocks/${encodeURIComponent(symbol)}/chart?style=candles&period=${period}`, controller.signal);
+        if (!controller.signal.aborted) setResource(previous =>
+          !data.candles?.length && previous?.key === key && previous.data?.candles?.length
+            ? { key, data: { ...previous.data, cached: true } } : { key, data });
       } catch (error) {
         if (error.name !== 'AbortError') setResource(previous => previous?.key === key && previous.data ? previous : { key, error: true });
       }
@@ -32,7 +34,7 @@ function useChart(symbol, period) {
   return resource?.key === key ? resource : null;
 }
 
-function Chart({ points, period, reference, symbol, interval }) {
+function Chart({ candles, period, reference, symbol, interval }) {
   const container = useRef(null);
   const [width, setWidth] = useState(620);
   const [hover, setHover] = useState(null);
@@ -41,13 +43,14 @@ function Chart({ points, period, reference, symbol, interval }) {
     observer.observe(container.current);
     return () => observer.disconnect();
   }, []);
-  const height = 242;
-  const pad = { left: 10, right: 62, top: 14, bottom: 25 };
+  const height = 270;
+  const pad = { left: 6, right: 70, top: 14, bottom: 25 };
   const plotWidth = width - pad.left - pad.right;
   const plotHeight = height - pad.top - pad.bottom;
-  const start = points[0][0];
-  const timespan = points.at(-1)[0] - start || 1;
-  const prices = points.map(point => point[1]);
+  const step = plotWidth / candles.length;
+  const body = Math.min(38, Math.max(1, step * .68));
+  const x = index => pad.left + (index + .5) * step;
+  const prices = candles.flatMap(([, , high, low]) => [high, low]);
   if (Number.isFinite(reference)) prices.push(reference);
   const minPrice = Math.min(...prices);
   const maxPrice = Math.max(...prices);
@@ -55,47 +58,44 @@ function Chart({ points, period, reference, symbol, interval }) {
   const low = minPrice - margin;
   const high = maxPrice + margin;
   const y = price => pad.top + (high - price) / (high - low) * plotHeight;
-  const x = timestamp => pad.left + (timestamp - start) / timespan * plotWidth;
-  const line = points.map(([ts, value], i) => `${i ? 'L' : 'M'}${x(ts).toFixed(2)},${y(value).toFixed(2)}`).join(' ');
   const floor = height - pad.bottom;
-  const fill = `${line} L${x(points.at(-1)[0])},${floor} L${pad.left},${floor} Z`;
-  const labels = Array.from(new Set(Array.from({ length: width < 440 ? 4 : 6 }, (_, i) =>
-    Math.round((points.length - 1) * i / (width < 440 ? 3 : 5)))));
+  const ticks = Math.min(candles.length, Math.max(2, Math.min(6, Math.floor(plotWidth / 60))));
+  const labels = Array.from({ length: ticks }, (_, i) =>
+    Math.round((candles.length - 1) * i / Math.max(1, ticks - 1)));
   const axisDate = new Intl.DateTimeFormat('en-IN', period === '1D' ?
     { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false } :
     { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' });
   const sessionDate = new Intl.DateTimeFormat('en-IN', {
     timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric',
   });
-  const active = Number.isInteger(hover) ? points[Math.min(hover, points.length - 1)] : null;
-  const activeX = active && x(active[0]);
+  const selected = Math.min(hover ?? candles.length - 1, candles.length - 1);
+  const active = candles[selected];
+  const activeX = x(selected);
 
   function track(event) {
-    const offset = event.clientX - event.currentTarget.getBoundingClientRect().left - pad.left;
-    const relative = start + Math.min(1, Math.max(0, offset / plotWidth)) * timespan;
-    let nearest = 0;
-    for (let i = 1; i < points.length; i++) {
-      if (Math.abs(points[i][0] - relative) < Math.abs(points[nearest][0] - relative)) nearest = i;
-    }
-    setHover(nearest);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const offset = (event.clientX - rect.left) * width / rect.width - pad.left;
+    setHover(Math.max(0, Math.min(candles.length - 1, Math.floor(offset / step))));
   }
   function moveFocus(event) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Escape'].includes(event.key)) return;
     event.preventDefault();
     if (event.key === 'Escape') setHover(null);
     else if (event.key === 'Home') setHover(0);
-    else if (event.key === 'End') setHover(points.length - 1);
-    else setHover(index => Math.max(0, Math.min(points.length - 1, (index ?? points.length - 1) + (event.key === 'ArrowRight' ? 1 : -1))));
+    else if (event.key === 'End') setHover(candles.length - 1);
+    else setHover(index => Math.max(0, Math.min(candles.length - 1, (index ?? candles.length - 1) + (event.key === 'ArrowRight' ? 1 : -1))));
   }
 
   return <div className="chart-wrap" ref={container}>
+    <div className="candle-values" role="status">
+      <span>{interval === 'Weekly' ? 'Week ending ' : ''}{sessionDate.format(active[0] * 1000)}
+        {period === '1D' && ' · ' + timeLabel(active[0])}</span>
+      {['Open', 'High', 'Low', 'Close'].map((label, i) =>
+        <span key={label}>{label} <strong>{format(active[i+1])}</strong></span>)}
+    </div>
     <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={height}
-      tabIndex={0} role="img" aria-label={`${symbol} ${period} price chart. Use arrow keys to inspect prices.`}
-      onPointerMove={track} onPointerLeave={() => setHover(null)} onKeyDown={moveFocus} onBlur={() => setHover(null)}>
-      <defs><linearGradient id="chart-fill" x2="0" y2="1">
-        <stop offset="0%" stopColor="var(--accent)" stopOpacity=".26" />
-        <stop offset="100%" stopColor="var(--accent)" stopOpacity=".015" />
-      </linearGradient></defs>
+      tabIndex={0} role="img" aria-label={`${symbol} ${period} candlestick chart. Use arrow keys to inspect prices.`}
+      onPointerDown={track} onPointerMove={track} onPointerLeave={event => { if (event.pointerType === "mouse") setHover(null); }} onKeyDown={moveFocus} onBlur={() => setHover(null)}>
       {Array.from({ length: 5 }, (_, i) => {
         const value = high - i * (high - low) / 4;
         return <g key={i}>
@@ -104,25 +104,27 @@ function Chart({ points, period, reference, symbol, interval }) {
         </g>;
       })}
       {labels.map((index, i) => {
-        const date = axisDate.format(points[index][0] * 1000);
+        const date = axisDate.format(candles[index][0] * 1000);
         return <g key={index}>
-          <line x1={x(points[index][0])} x2={x(points[index][0])} y1={pad.top} y2={floor} className="chart-grid vertical" />
-          <text x={x(points[index][0])} y={height - 6} textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}>{date}</text>
+          <line x1={x(index)} x2={x(index)} y1={pad.top} y2={floor} className="chart-grid vertical" />
+          <text x={x(index)} y={height - 6} textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}>{date}</text>
         </g>;
       })}
       {Number.isFinite(reference) && <line x1={pad.left} x2={width - pad.right} y1={y(reference)} y2={y(reference)} className="chart-reference" />}
-      <path d={fill} fill="url(#chart-fill)" />
-      <path d={line} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-      <circle cx={x(points.at(-1)[0])} cy={y(points.at(-1)[1])} r="4" fill="var(--accent)" />
-      {active && <g>
+      {candles.map(([stamp, open, high, low, close], i) => {
+        const color = close > open ? 'var(--positive)' : close < open ? 'var(--negative)' : 'var(--text)';
+        const top = y(Math.max(open, close));
+        const size = Math.abs(y(open) - y(close));
+        return <g key={stamp} className="candle" stroke={color} fill={color}>
+          <line x1={x(i)} x2={x(i)} y1={y(high)} y2={y(low)} strokeWidth={step > 6 ? 1.5 : 1} />
+          <rect x={x(i) - body / 2} y={top} width={body} height={Math.max(1.2, size)} stroke="none" />
+        </g>;
+      })}
+      {hover != null && <g>
         <line x1={activeX} x2={activeX} y1={pad.top} y2={floor} className="chart-crosshair" />
-        <circle cx={activeX} cy={y(active[1])} r="5" fill="var(--text)" stroke="var(--accent)" strokeWidth="2" />
+        <line x1={pad.left} x2={width - pad.right} y1={y(active[4])} y2={y(active[4])} className="chart-crosshair" />
       </g>}
     </svg>
-    {active && <div className="chart-tooltip" role="status" style={{ left: Math.min(width - 154, Math.max(6, activeX + 10)) }}>
-      <span>{period === '1D' ? timeLabel(active[0]) : interval === 'daily' ? sessionDate.format(active[0] * 1000) : dateLabel(active[0])}</span>
-      <strong>₹{format(active[1])}</strong>
-    </div>}
   </div>;
 }
 
@@ -149,11 +151,12 @@ function StockChart({ company, isSaved, toggleSave }) {
         {PERIODS.map(item => <button type="button" key={item} aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
     </div>
-    {data?.points.length ? <Chart key={period} points={data.points} period={period} interval={data.interval}
+    {data?.candles?.length ? <Chart key={company.symbol + period} candles={data.candles} period={period} interval={data.interval}
       reference={period === '1D' ? data.previous_close : null} symbol={company.symbol} /> :
       <div className="chart-empty"><ChartNoAxesCombined size={27} /><span>{resource ? 'Chart data unavailable' : 'Loading price history…'}</span></div>}
     <div className="chart-foot">
-      <span><span className="legend-dot" /> Price (INR)</span>
+      <span className="positive">▲ Up</span><span className="negative">▼ Down</span>
+      <span>{data?.interval} · INR</span>
       {period === '1D' && Number.isFinite(data?.previous_close) && <span><span className="legend-dash" /> Prev. close</span>}
       {data?.source && <span className="chart-source">{data.source}{data.cached ? ' · Cached' : ''}</span>}
     </div>

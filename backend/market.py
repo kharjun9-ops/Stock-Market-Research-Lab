@@ -6,7 +6,7 @@ import statistics
 import time
 from calendar import monthrange
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock, Thread
 from urllib.parse import quote as url_quote, urlencode
@@ -37,9 +37,11 @@ INDEXES = {
 
 with Path(__file__).with_name("companies.csv").open(newline="", encoding="utf-8") as source:
     COMPANIES = {}
+    ISINS = {}
     for row in csv.DictReader(source):
         name = row["Company Name"].removesuffix(" Ltd.")
         symbol = row["Symbol"]
+        ISINS[symbol] = row["ISIN Code"]
         COMPANIES[symbol] = {"symbol": symbol, "name": name, "sector": SECTORS.get(row["Industry"], row["Industry"])}
 
 state = {"stocks": {}, "indices": {}, "phase": "unknown", "checked_at": None}
@@ -180,23 +182,26 @@ def market_snapshot():
 RANGES = {"1D": ("1d", "5m"), "5D": ("5d", "30m"), "1M": ("1mo", "1d"), "6M": ("6mo", "1d"), "1Y": ("1y", "1d")}
 
 
-def history(symbol, period):
+def history(symbol, period, *, candles=False):
     # The forecast and regime panel request the same year of data concurrently.
-    key = (symbol, period)
+    key = (symbol, period, candles)
     with chart_lock:
         request = chart_requests.setdefault(key, Lock())
     with request:
-        return _history(symbol, period)
+        return _history(symbol, period, candles)
 
 
-def _history(symbol, period):
-    key = (symbol, period)
+def _history(symbol, period, candles):
+    key = (symbol, period, candles)
     ttl = 40 if period == "1D" else 120
     with chart_lock:
         existing = chart_cache.get(key)
     if existing and time.monotonic() - existing[0] < ttl:
         return existing[1]
-    for provider in (nse_history, yahoo_history):
+    providers = (nse_history, yahoo_history)
+    if candles:
+        providers = (yahoo_bars, upstox_bars) if period == "1D" else (upstox_bars, yahoo_bars)
+    for provider in providers:
         try:
             result = provider(symbol, period)
             if not result["points"]:
@@ -322,3 +327,61 @@ def start_loop(task, seconds):
                 logging.exception("Refresh failed for %s", task.__name__)
             time.sleep(seconds)
     Thread(target=run, name=task.__name__, daemon=True).start()
+
+
+def candle_series(symbol, period, rows, source, previous=None):
+    """OHLC bars ordered by timestamp. Weekly timestamps mark the last included session."""
+    valid = {}
+    now = time.time()
+    for stamp, *raw in rows:
+        opening, high, low, close = map(number, raw)
+        if not all((opening, high, low, close)) or stamp > now + 60:
+            continue
+        if 0 < low <= min(opening, close) <= max(opening, close) <= high:
+            valid[stamp] = [stamp, opening, high, low, close]
+    bars = [valid[t] for t in sorted(valid)]
+    if not bars:
+        return {"points": []}
+    last = datetime.fromtimestamp(bars[-1][0], IST)
+    interval = "Daily"
+    if period == "1D":
+        interval = "5 min"
+        # Yahoo appends the official close as a single tick after the 15:25 bar.
+        if (source == "Yahoo Finance" and len(bars) > 1 and last.strftime("%H:%M") == "15:30"
+                and bars[-1][0] - bars[-2][0] == 300 and bars[-1][2] == bars[-1][3]):
+            bars.pop()
+        bars = [b for b in bars if datetime.fromtimestamp(b[0], IST).date() == last.date()]
+    elif period == "5D":
+        bars = bars[-5:]
+    elif period in ("6M", "1Y"):
+        interval = "Weekly"
+        cutoff = six_month_cutoff(bars[-1][0]) if period == "6M" else 0
+        weeks = {}
+        for stamp, opening, high, low, close in bars:
+            if stamp < cutoff:
+                continue
+            week = datetime.fromtimestamp(stamp, IST).isocalendar()[:2]
+            bar = weeks.setdefault(week, [stamp, opening, high, low, close])
+            bar[0], bar[2], bar[3], bar[4] = stamp, max(high, bar[2]), min(low, bar[3]), close
+        bars = list(weeks.values())
+    return {"candles": bars, "points": [[b[0], b[4]] for b in bars], "source": source,
+            "interval": interval, "previous_close": previous or state["stocks"].get(symbol, {}).get("previous_close")}
+
+
+def yahoo_bars(symbol, period):
+    span, step = ("1d", "5m") if period == "1D" else ("1mo" if period == "1M" else "1y", "1d")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{url_quote(symbol)}.NS"
+    series = get_json(url, range=span, interval=step)["chart"]["result"][0]
+    quote = series["indicators"]["quote"][0]
+    rows = zip(series["timestamp"], *(quote[key] for key in ("open", "high", "low", "close")))
+    return candle_series(symbol, period, rows, "Yahoo Finance", number(series["meta"].get("chartPreviousClose")))
+
+
+def upstox_bars(symbol, period):
+    end = datetime.now(IST).date()
+    start = end - timedelta(days={"1D": 7, "5D": 20, "1M": 30}.get(period, 365))
+    step = "minutes/5" if period == "1D" else "days/1"
+    url = f"https://api.upstox.com/v3/historical-candle/NSE_EQ%7C{ISINS[symbol]}/{step}/{end}/{start}"
+    data = get_json(url)["data"]["candles"]
+    rows = ((int(datetime.fromisoformat(b[0]).timestamp()), *b[1:5]) for b in data)
+    return candle_series(symbol, period, rows, "Upstox")

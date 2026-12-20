@@ -139,17 +139,19 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .chart-grid.vertical { stroke: #252321; }
 .chart-reference { stroke: #7e7c7a; stroke-dasharray: 4 4; stroke-width: 1; }
 .chart-crosshair { stroke: #9d9b99; stroke-dasharray: 3 3; }
-.chart-tooltip {
-  position: absolute; pointer-events: none; top: 6px; padding: 8px 10px; display: grid; gap: 3px; background: #201e1c;
-  border: 1px solid #444240; border-radius: 6px; font: 400 10px/1.4 var(--mono); color: #bab8b6; z-index: 1; white-space: nowrap;
+.chart-wrap svg { touch-action: pan-y; cursor: crosshair; margin-block: 8px; }
+.candle-values { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font: 11px/1.5 var(--mono); }
+.candle-values strong { color: var(--text); font-weight: 500; }
+.candle-values span:first-child { color: var(--accent-light); }
+@media (max-width: 640px) {
+  .candle-values { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+  .candle-values span:first-child { grid-column: 1/-1; }
 }
-.chart-tooltip strong { color: #f5f2ef; font-size: 13px; }
 .chart-empty, .market-placeholder, .news-empty { min-height: 242px; display: grid; justify-items: center; align-content: center; gap: 9px; color: #aba9a7; text-align: center; font-size: 13px; padding: 25px; }
 .chart-empty svg, .market-placeholder svg, .news-empty svg { color: #ff895e; }
 .market-placeholder { grid-column: 1 / -1; }
-.chart-foot { display: flex; gap: 12px; color: #a8a6a4; align-items: center; font-size: 10px; }
+.chart-foot { display: flex; flex-wrap: wrap; gap: 12px; color: #a8a6a4; align-items: center; font-size: 10px; }
 .chart-foot > span { display: inline-flex; align-items: center; gap: 6px; }
-.legend-dot { display: inline-block; width: 6px; height: 6px; background: #ff6b3c; border-radius: 50%; }
 .legend-dash { display: inline-block; width: 10px; border-top: 1px dashed #9f9d9b; }
 .chart-source { margin-left: auto; font-family: var(--mono); }
 .quote-details { display: grid; grid-template-columns: repeat(4, 1fr); margin: 14px 0 0; border-top: 1px solid var(--border); padding-top: 12px; gap: 7px; }
