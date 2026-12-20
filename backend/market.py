@@ -329,6 +329,28 @@ def start_loop(task, seconds):
     Thread(target=run, name=task.__name__, daemon=True).start()
 
 
+def session_bars(bars, period):
+    """Group by trading date first so an overnight gap never becomes a candle."""
+    minutes = 30 if period == "5D" else 120
+    sessions = {}
+    for stamp, opening, high, low, close in bars:
+        local = datetime.fromtimestamp(stamp, IST)
+        session = sessions.setdefault(local.date(), {})
+        # NSE opens at 09:15. The last bucket may be shorter at the close.
+        bucket = (local.hour * 60 + local.minute - 555) // minutes
+        if bucket not in session:
+            session[bucket] = [stamp, opening, high, low, close]
+        else:
+            candle = session[bucket]
+            candle[2] = max(candle[2], high)
+            candle[3] = min(candle[3], low)
+            candle[4] = close
+    days = list(sessions.values())
+    if period == "5D":
+        days = days[-5:]
+    return [bar for day in days for bar in day.values()]
+
+
 def candle_series(symbol, period, rows, source, previous=None):
     """OHLC bars ordered by timestamp. Weekly timestamps mark the last included session."""
     valid = {}
@@ -343,16 +365,18 @@ def candle_series(symbol, period, rows, source, previous=None):
     if not bars:
         return {"points": []}
     last = datetime.fromtimestamp(bars[-1][0], IST)
+    # Yahoo can append an official closing tick after the final trading bar.
+    if (period in ("1D", "5D", "1M") and source == "Yahoo Finance" and len(bars) > 1
+            and last.strftime("%H:%M") == "15:30" and bars[-1][2] == bars[-1][3]
+            and bars[-1][0] - bars[-2][0] <= 900):
+        bars.pop()
     interval = "Daily"
     if period == "1D":
         interval = "5 min"
-        # Yahoo appends the official close as a single tick after the 15:25 bar.
-        if (source == "Yahoo Finance" and len(bars) > 1 and last.strftime("%H:%M") == "15:30"
-                and bars[-1][0] - bars[-2][0] == 300 and bars[-1][2] == bars[-1][3]):
-            bars.pop()
         bars = [b for b in bars if datetime.fromtimestamp(b[0], IST).date() == last.date()]
-    elif period == "5D":
-        bars = bars[-5:]
+    elif period in ("5D", "1M"):
+        interval = "30 min" if period == "5D" else "2 hr"
+        bars = session_bars(bars, period)
     elif period in ("6M", "1Y"):
         interval = "Weekly"
         cutoff = six_month_cutoff(bars[-1][0]) if period == "6M" else 0
@@ -369,7 +393,7 @@ def candle_series(symbol, period, rows, source, previous=None):
 
 
 def yahoo_bars(symbol, period):
-    span, step = ("1d", "5m") if period == "1D" else ("1mo" if period == "1M" else "1y", "1d")
+    span, step = {"1D": ("1d", "5m"), "5D": ("5d", "15m"), "1M": ("1mo", "15m")}.get(period, ("1y", "1d"))
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{url_quote(symbol)}.NS"
     series = get_json(url, range=span, interval=step)["chart"]["result"][0]
     quote = series["indicators"]["quote"][0]
@@ -380,7 +404,7 @@ def yahoo_bars(symbol, period):
 def upstox_bars(symbol, period):
     end = datetime.now(IST).date()
     start = end - timedelta(days={"1D": 7, "5D": 20, "1M": 30}.get(period, 365))
-    step = "minutes/5" if period == "1D" else "days/1"
+    step = {"1D": "minutes/5", "5D": "minutes/30", "1M": "hours/2"}.get(period, "days/1")
     url = f"https://api.upstox.com/v3/historical-candle/NSE_EQ%7C{ISINS[symbol]}/{step}/{end}/{start}"
     data = get_json(url)["data"]["candles"]
     rows = ((int(datetime.fromisoformat(b[0]).timestamp()), *b[1:5]) for b in data)

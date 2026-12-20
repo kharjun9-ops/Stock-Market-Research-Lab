@@ -59,9 +59,22 @@ function Chart({ candles, period, reference, symbol, interval }) {
   const high = maxPrice + margin;
   const y = price => pad.top + (high - price) / (high - low) * plotHeight;
   const floor = height - pad.bottom;
-  const ticks = Math.min(candles.length, Math.max(2, Math.min(6, Math.floor(plotWidth / 60))));
-  const labels = Array.from({ length: ticks }, (_, i) =>
-    Math.round((candles.length - 1) * i / Math.max(1, ticks - 1)));
+  const multiDay = period === '5D' || period === '1M';
+  // Space multi-day labels by session, including during a partial trading day.
+  const sessions = [];
+  if (multiDay) {
+    candles.forEach(([stamp], i) => {
+      const day = Math.floor((stamp + 19800) / 86400); // IST
+      if (sessions.at(-1)?.day !== day) sessions.push({ day, start: i });
+      sessions.at(-1).end = i;
+    });
+  }
+  const count = multiDay ? sessions.length : candles.length;
+  const ticks = Math.min(count, Math.max(2, Math.min(6, Math.floor(plotWidth / 54))));
+  const labels = Array.from({ length: ticks }, (_, i) => {
+    const index = Math.round((count - 1) * i / Math.max(1, ticks - 1));
+    return multiDay ? Math.floor((sessions[index].start + sessions[index].end) / 2) : index;
+  });
   const axisDate = new Intl.DateTimeFormat('en-IN', period === '1D' ?
     { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false } :
     { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric' });
@@ -89,7 +102,7 @@ function Chart({ candles, period, reference, symbol, interval }) {
   return <div className="chart-wrap" ref={container}>
     <div className="candle-values" role="status">
       <span>{interval === 'Weekly' ? 'Week ending ' : ''}{sessionDate.format(active[0] * 1000)}
-        {period === '1D' && ' · ' + timeLabel(active[0])}</span>
+        {(period === '1D' || multiDay) && ' · ' + timeLabel(active[0])}</span>
       {['Open', 'High', 'Low', 'Close'].map((label, i) =>
         <span key={label}>{label} <strong>{format(active[i+1])}</strong></span>)}
     </div>
@@ -103,11 +116,15 @@ function Chart({ candles, period, reference, symbol, interval }) {
           <text x={width - pad.right + 9} y={y(value) + 4}>{format(value)}</text>
         </g>;
       })}
+      {period === '5D' && sessions.slice(1).map(({ start }) =>
+        <line key={start} x1={x(start - .5)} x2={x(start - .5)} y1={pad.top} y2={floor} className="chart-grid" />)}
       {labels.map((index, i) => {
         const date = axisDate.format(candles[index][0] * 1000);
+        const labelX = multiDay ? Math.max(pad.left + 20, Math.min(width - pad.right - 20, x(index))) : x(index);
+        const anchor = multiDay ? 'middle' : i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle';
         return <g key={index}>
-          <line x1={x(index)} x2={x(index)} y1={pad.top} y2={floor} className="chart-grid vertical" />
-          <text x={x(index)} y={height - 6} textAnchor={i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}>{date}</text>
+          {period !== '5D' && <line x1={x(index)} x2={x(index)} y1={pad.top} y2={floor} className="chart-grid vertical" />}
+          <text x={labelX} y={height - 6} textAnchor={anchor}>{date}</text>
         </g>;
       })}
       {Number.isFinite(reference) && <line x1={pad.left} x2={width - pad.right} y1={y(reference)} y2={y(reference)} className="chart-reference" />}
