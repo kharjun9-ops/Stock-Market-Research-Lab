@@ -45,6 +45,7 @@ with Path(__file__).with_name("companies.csv").open(newline="", encoding="utf-8"
 state = {"stocks": {}, "indices": {}, "phase": "unknown", "checked_at": None}
 chart_cache = {}
 chart_lock = Lock()
+chart_requests = {}
 
 
 def get(url):
@@ -180,6 +181,15 @@ RANGES = {"1D": ("1d", "5m"), "5D": ("5d", "30m"), "1M": ("1mo", "1d"), "6M": ("
 
 
 def history(symbol, period):
+    # The forecast and regime panel request the same year of data concurrently.
+    key = (symbol, period)
+    with chart_lock:
+        request = chart_requests.setdefault(key, Lock())
+    with request:
+        return _history(symbol, period)
+
+
+def _history(symbol, period):
     key = (symbol, period)
     ttl = 40 if period == "1D" else 120
     with chart_lock:

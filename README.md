@@ -33,7 +33,7 @@ The first 50 prices warm up 19 inputs, including multi-day returns, volatility, 
 
 ### Evaluation
 
-Run `python -m unittest backend.test_forecast` for offline tests. With internet access run `python -m backend.benchmark > comparison.csv` to replay V1 and V3 on the latest five blocks for all 50 symbols without creating audit records. The optional `--through YYYY-MM-DD` caps dates within the available rolling feeds. Providers can revise history and older dates roll out, so reruns may differ. The CPU Docker build targets Linux x86-64.
+Run `python -m unittest discover` for offline tests. With internet access run `python -m backend.benchmark > comparison.csv` to replay V1 and V3 on the latest five blocks for all 50 symbols without creating audit records. The optional `--through YYYY-MM-DD` caps dates within the available rolling feeds. Providers can revise history and older dates roll out, so reruns may differ. The CPU Docker build targets Linux x86-64.
 
 ### XGBoost v3
 
@@ -55,7 +55,24 @@ We then froze these settings. The comparison used 50 current constituents and fi
 
 A constant 50% score has Brier error 0.25. V2 was more accurate on 27 stocks, tied on one and less accurate on 22. The average gain is small and inconsistent. Stocks share market conditions, current constituents introduce survivorship bias, and missing sessions or corporate actions can distort results. This historical check does not establish trading profitability.
 
-## Risk indicators and forecast audit
+## Regime and risk detection
+
+In Market Lab, choose a company and find **Regime & risk** below its chart. Drag the timeline or use the arrow keys to compare the stock and Nifty 50 across up to 60 completed trading sessions. **Back to latest** restores the current view. The selected date applies to this panel alone.
+
+The stock uses daily NSE closes with a Yahoo Finance fallback. The Nifty 50 uses the existing Yahoo Finance index feed. For each instrument, the rule uses at least 50 closes available through the displayed date. Today's data is excluded before 16:00 IST. The 20-session return compares the close with the close 20 observations earlier. Both simple moving averages include the displayed close.
+
+| Regime | Rule |
+| --- | --- |
+| Bullish | Gain of at least 1%, with the close and 20-session average both above the 50-session average |
+| Bearish | Loss of at least 1%, with both below the 50-session average |
+| Sideways | Absolute 20-session return below 1% |
+| Mixed | A move of 1% or more without confirmation from both comparisons |
+
+These descriptive thresholds are independent of XGBoost. A bullish stock can still have high risk. Risk remains available from 30 closes, with shorter windows when necessary. The panel refreshes every two minutes. Missing index dates remain unavailable without substituting another session.
+
+The existing `/api/stocks/{symbol}/risk` endpoint returns stock `regime`, Nifty `market_regime`, existing risk fields and an `earlier` list ordered oldest first. Each regime contains a label, closing price, 20- and 50-session averages and a fractional return. A null regime indicates insufficient or missing data.
+
+## Forecast audit
 
 Market Lab adds historical risk statistics (20-session annualized volatility, 60-session downside volatility and 60-session peak drawdown) and an auditable SQLite record of forecasts, model version, date, close, features, explanation and eventual outcome. Endpoints are `/api/stocks/{symbol}/risk` and `/api/stocks/{symbol}/audit`. Records are unique per symbol, completed session and model version. The next observed daily close settles the prior record.
 

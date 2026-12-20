@@ -9,7 +9,7 @@ import json
 import numpy as np
 import xgboost as xgb
 
-from . import indicators, market, training_data
+from . import indicators, market, regime, training_data
 
 training = Lock()
 DB_PATH = os.environ.get("RIFT_AUDIT_DB", "/tmp/rift-forecast-audit.sqlite3")
@@ -152,16 +152,11 @@ def predict(symbol):
 
 def risk(symbol):
     history_data = market.history(symbol, "1Y")
-    points = sorted(history_data.get("points", []))
-    prices = np.asarray([p for _, p in points if p and p > 0], dtype=float)
-    if len(prices) < 30:
-        return {"message": "Need at least 30 daily prices to assess risk."}
-    returns=np.diff(prices)/prices[:-1]
-    vol=float(returns[-20:].std()*np.sqrt(252))
-    downside=float(np.sqrt(np.mean(np.minimum(returns[-60:],0)**2))*np.sqrt(252))
-    drawdown=float(prices[-1]/np.max(prices[-60:])-1)
-    level="High" if vol >= .45 or drawdown <= -.15 else "Elevated" if vol >= .30 or drawdown <= -.08 else "Moderate" if vol >= .18 else "Lower"
-    return {"symbol":symbol,"level":level,"annualized_volatility":vol,"downside_volatility":downside,
-            "drawdown_60_sessions":drawdown,"observations":len(prices),"source":history_data.get("source"),
-            "as_of":datetime.fromtimestamp(points[-1][0],market.IST).date().isoformat(),
-            "method":"20-session annualized volatility, 60-session downside volatility and drawdown"}
+    daily = completed(history_data, datetime.now(market.IST))
+    benchmark = training_data.cached("^NSEI", max(daily)) if len(daily) >= 30 else {}
+    return {
+        **regime.snapshot(daily, benchmark),
+        "symbol": symbol, "source": history_data.get("source"),
+        "market_source": "Yahoo Finance", "cached": bool(history_data.get("cached")),
+        "method": "20-session annualized volatility, 60-session downside volatility and drawdown",
+    }

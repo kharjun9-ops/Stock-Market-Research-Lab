@@ -1,3 +1,4 @@
+import RegimePanel from './regime';
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity, ArrowDown, ArrowDownUp, ArrowRight, ArrowUpRight, BarChart3, BookOpen, ChartNoAxesCombined,
@@ -377,6 +378,7 @@ export default function MarketPage({ market, navigate, stock, selectStock }) {
         {market?.status === 'unavailable' ? 'Market data is temporarily unavailable.' : 'Connecting to the NSE market feed…'}
       </div>}
     </div>
+    {selected && <RegimePanel key={`regime-${selected.symbol}`} symbol={selected.symbol} />}
     {selected && <Forecast key={selected.symbol} symbol={selected.symbol} />}
     <StockTable companies={companies} selected={selected?.symbol} onSelect={onSelect} watchlist={watchlist} toggleSave={toggleSave} />
     <div className="market-footnote"><span>NSE quotes refresh about every 40 seconds during this session. All timestamps use IST.</span>
@@ -441,24 +443,16 @@ function Forecast({ symbol }) {
           </details>
         </div>
       </div>}
-    {!error && data && !data.message && <ForecastContext symbol={symbol} version={data.model_version} />}
+    {!error && data && !data.message && <ForecastRecord symbol={symbol} version={data.model_version} />}
   </section>;
 }
 
-function ForecastContext({ symbol, version }) {
-  const risk = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/risk`, 120_000).data;
+function ForecastRecord({ symbol, version }) {
   const audit = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/audit`, 120_000).data;
   const records = (audit?.records || []).filter(r => r.model_version === version);
   const settled = records.filter(r => r.actual_up !== null);
   const hitRate = settled.length ? settled.filter(r => (r.probability > .5) === Boolean(r.actual_up)).length / settled.length : null;
   return <div className="forecast-context">
-    <section><h3>Risk indicators</h3>{risk?.message ? <p>{risk.message}</p> : risk ? <>
-      <p><strong>{risk.level} risk</strong> · {risk.observations} daily prices through {risk.as_of}</p>
-      <p>20 session annual volatility <strong>{(risk.annualized_volatility*100).toFixed(1)}%</strong></p>
-      <p>Downside volatility <strong>{(risk.downside_volatility*100).toFixed(1)}%</strong></p>
-      <p>60 session drawdown <strong>{(risk.drawdown_60_sessions*100).toFixed(1)}%</strong></p>
-      <small>Historical risk indicators. They describe past price variation, not a loss forecast.</small>
-    </> : <p>Calculating risk indicators…</p>}</section>
     <section><h3>Forecast record · XGBoost direction v3</h3>
       <p>{records.length} saved forecasts · {settled.length} outcomes checked</p>
       {hitRate !== null && <p>Observed direction accuracy <strong>{(hitRate*100).toFixed(1)}%</strong> across settled records</p>}
