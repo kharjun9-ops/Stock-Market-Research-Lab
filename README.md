@@ -59,7 +59,7 @@ A constant 50% score has Brier error 0.25. V2 was more accurate on 27 stocks, ti
 
 In Market Lab, choose a company and find **Regime & risk** below its chart. Drag the timeline or use the arrow keys to compare the stock and Nifty 50 across up to 60 completed trading sessions. **Back to latest** restores the current view. The selected date applies to this panel alone.
 
-The stock uses daily NSE closes with a Yahoo Finance fallback. The Nifty 50 uses the existing Yahoo Finance index feed. For each instrument, the rule uses at least 50 closes available through the displayed date. Today's data is excluded before 16:00 IST. The 20-session return compares the close with the close 20 observations earlier. Both simple moving averages include the displayed close.
+The stock uses daily NSE closes with a Yahoo Finance fallback. The Nifty 50 uses Yahoo Finance index history with Upstox daily closes filling gaps. For each instrument, the rule uses at least 50 closes available through the displayed date. Today's data is excluded before 16:00 IST. The 20-session return compares the close with the close 20 observations earlier. Both simple moving averages include the displayed close.
 
 | Regime | Rule |
 | --- | --- |

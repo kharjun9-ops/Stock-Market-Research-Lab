@@ -1,12 +1,13 @@
 """Build a chronological series from long history and the existing NSE feed."""
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
 
 from . import market
 
 _cache = {}
+_index_backup_lock = Lock()
 _locks = {symbol: Lock() for symbol in [*market.COMPANIES, "^NSEI"]}
 
 
@@ -42,6 +43,49 @@ def cached(symbol, through):
             ttl = 900
         _cache[symbol] = (now + ttl, through, rows)
         return rows
+
+
+def download_index_backup(through):
+    end = datetime.fromisoformat(through).date()
+    start = end - timedelta(days=365)
+    url = f"https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/days/1/{end}/{start}"
+    bars = market.get_json(url)["data"]["candles"]
+    rows = {}
+    for stamp, opening, high, low, close, *_ in bars:
+        day = datetime.fromisoformat(stamp).astimezone(market.IST).date().isoformat()
+        price = market.number(close)
+        if day <= through and price and price > 0:
+            rows[day] = (None, None, None, price, None)
+    return rows
+
+
+def regime_index(days):
+    through = max(days)
+    primary = cached("^NSEI", through)
+    available = sum(day <= through for day in primary)
+    missing = set(sorted(days)[-60:]) - primary.keys()
+    if available >= 110 and not missing:
+        return primary, "Yahoo Finance"
+
+    key = "Upstox Nifty 50"
+    with _index_backup_lock:
+        now = time.monotonic()
+        expiry, requested, backup = _cache.get(key, (0, None, {}))
+        if now >= expiry or requested != through:
+            try:
+                fresh = download_index_backup(through)
+                if fresh:
+                    backup = fresh
+            except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+                logging.warning("Nifty 50 history via Upstox: %s", error)
+            ttl = 21600 if through in backup and len(backup) >= 110 else 900
+            _cache[key] = (now + ttl, through, backup)
+
+    if not backup:
+        return primary, "Yahoo Finance" if primary else "Unavailable"
+    if not primary:
+        return backup, "Upstox"
+    return {**backup, **primary}, "Yahoo Finance + Upstox"
 
 
 def merge(recent, extended, benchmark):

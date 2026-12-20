@@ -153,10 +153,10 @@ def predict(symbol):
 def risk(symbol):
     history_data = market.history(symbol, "1Y")
     daily = completed(history_data, datetime.now(market.IST))
-    benchmark = training_data.cached("^NSEI", max(daily)) if len(daily) >= 30 else {}
+    benchmark, market_source = training_data.regime_index(daily) if len(daily) >= 30 else ({}, "Unavailable")
     return {
         **regime.snapshot(daily, benchmark),
         "symbol": symbol, "source": history_data.get("source"),
-        "market_source": "Yahoo Finance", "cached": bool(history_data.get("cached")),
+        "market_source": market_source, "cached": bool(history_data.get("cached")),
         "method": "20-session annualized volatility, 60-session downside volatility and drawdown",
     }

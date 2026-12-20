@@ -45,10 +45,28 @@ class RegimeTests(unittest.TestCase):
         index = {now.date().isoformat(): (50,) * 5}
         with patch.object(forecast, "datetime", wraps=datetime) as clock, \
                 patch.object(market, "history", return_value={"points": points, "source": "NSE"}), \
-                patch.object(forecast.training_data, "cached", return_value=index):
+                patch.object(forecast.training_data, "regime_index", return_value=(index, "Yahoo Finance")):
             clock.now.return_value = now
             result = forecast.risk("RELIANCE")
         self.assertEqual(result["as_of"], "2026-12-10")
         self.assertEqual(result["regime"]["label"], "Sideways")
         self.assertEqual(result["drawdown_60_sessions"], 0)
         self.assertIsNone(result["market_regime"])
+
+    def test_regime_uses_upstox_when_yahoo_index_is_missing(self):
+        now = datetime(2026, 12, 11, 17, tzinfo=market.IST)
+        points = [((now - timedelta(days=i)).timestamp(), 100) for i in range(120)]
+        index = {datetime.fromtimestamp(stamp, market.IST).date().isoformat():
+                 (None, None, None, 25000, None) for stamp, _ in points}
+        with patch.object(forecast, "datetime", wraps=datetime) as clock, \
+                patch.object(market, "history", return_value={"points": points}), \
+                patch.object(forecast.training_data, "_cache", {}), \
+                patch.object(forecast.training_data, "cached", return_value={}), \
+                patch.object(forecast.training_data, "download_index_backup", return_value=index) as backup:
+            clock.now.return_value = now
+            for symbol in ("INFY", "RELIANCE"):
+                result = forecast.risk(symbol)
+                self.assertEqual(result["market_source"], "Upstox")
+                self.assertEqual(result["market_regime"]["label"], "Sideways")
+                self.assertTrue(all(row["market_regime"] for row in result["earlier"]))
+            backup.assert_called_once_with("2026-12-11")
