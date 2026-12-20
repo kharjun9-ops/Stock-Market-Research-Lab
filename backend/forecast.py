@@ -13,7 +13,7 @@ from . import indicators, market, training_data
 
 training = Lock()
 DB_PATH = os.environ.get("RIFT_AUDIT_DB", "/tmp/rift-forecast-audit.sqlite3")
-MODEL_VERSION = "xgb-direction-v2"
+MODEL_VERSION = "xgb-direction-v3"
 
 def audit_connection():
     con = sqlite3.connect(DB_PATH, timeout=10)
@@ -48,7 +48,7 @@ def settle(symbol, closes):
 
 # Fitted on an earlier, separate set of out-of-fold margins. Shrinking the
 # log-odds keeps the decision boundary and scales SHAP contributions linearly.
-MARGIN_SCALE = .27
+MARGIN_SCALE = .19
 BLOCK = 50
 
 
@@ -56,9 +56,10 @@ def train(x, y):
     params = {
         "objective": "binary:logistic", "base_score": .5, "max_depth": 2,
         "eta": .05, "min_child_weight": min(25, len(y)/16), "lambda": 20,
+        "subsample": .8, "colsample_bytree": .7, "alpha": 1,
         "max_bin": 64, "seed": 42, "nthread": 1,
     }
-    return xgb.train(params, xgb.DMatrix(x, label=y, nthread=1), num_boost_round=40)
+    return xgb.train(params, xgb.DMatrix(x, label=y, nthread=1), num_boost_round=80)
 
 
 def scores(model, x):

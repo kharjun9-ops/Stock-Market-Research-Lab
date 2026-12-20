@@ -58,7 +58,7 @@ class ForecastTests(unittest.TestCase):
             result = f.predict('TEST')
             self.assertEqual(result['as_of'], '2026-12-10')
             self.assertIsNone(result['feature_values']['Nifty 1-day return'])
-            self.assertEqual(f.history('TEST')[0]['model_version'], 'xgb-direction-v2')
+            self.assertEqual(f.history('TEST')[0]['model_version'], 'xgb-direction-v3')
             json.dumps(result, allow_nan=False)
 
     def test_no_history(self):

@@ -416,7 +416,7 @@ function Forecast({ symbol }) {
       data?.message || 'Training XGBoost on completed sessions…'}</p> :
       <div className="forecast-body">
         <div>
-          <small>XGBoost v2 · Close after {data.as_of}</small>
+          <small>XGBoost v3 · Close after {data.as_of}</small>
           <h3>{Math.abs(data.up - .5) < .05 ? 'No clear direction' : data.up > .5 ? 'Leans higher' : 'Leans lower or flat'}</h3>
           <div className="score-track"><div style={{ width: percent(data.up) }} /></div>
           <p>Higher {percent(data.up)} · Lower or flat {percent(1 - data.up)}</p>
@@ -459,12 +459,12 @@ function ForecastContext({ symbol, version }) {
       <p>60 session drawdown <strong>{(risk.drawdown_60_sessions*100).toFixed(1)}%</strong></p>
       <small>Historical risk indicators. They describe past price variation, not a loss forecast.</small>
     </> : <p>Calculating risk indicators…</p>}</section>
-    <section><h3>Forecast record · XGBoost direction v2</h3>
+    <section><h3>Forecast record · XGBoost direction v3</h3>
       <p>{records.length} saved forecasts · {settled.length} outcomes checked</p>
       {hitRate !== null && <p>Observed direction accuracy <strong>{(hitRate*100).toFixed(1)}%</strong> across settled records</p>}
       {records.slice(0,5).map(r=><p key={r.id}>{r.as_of} · {(r.probability*100).toFixed(1)}% higher · {r.actual_up === null ? 'Awaiting next close' : r.actual_up ? 'Closed higher' : 'Closed lower or flat'}</p>)}
       {!records.length && <small>A forecast is recorded once per completed session.</small>}
-      <small>Includes only saved v2 forecasts. Outcomes update when fresh closing prices arrive.</small>
+      <small>Includes only saved v3 forecasts. Outcomes update when fresh closing prices arrive.</small>
     </section>
   </div>;
 }

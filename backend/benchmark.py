@@ -44,8 +44,8 @@ def compare(symbol, days, bars):
                float(np.mean((old-actual)**2)), row["brier"]]
 
 
-HEADER = ["symbol", "first_target", "last_target", "calls", "v1_correct", "v2_correct",
-          "v2_majority_correct", "always_up_correct", "v1_brier", "v2_brier"]
+HEADER = ["symbol", "first_target", "last_target", "calls", "v1_correct", "v3_correct",
+          "v3_majority_correct", "always_up_correct", "v1_brier", "v3_brier"]
 
 
 def main():

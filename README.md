@@ -25,7 +25,7 @@ Open `http://localhost:3000`. The Python server needs outbound HTTPS access to t
 
 ## Next-session forecast
 
-`GET /api/stocks/RELIANCE/forecast` fits a separate XGBoost v2 model for each symbol on demand. It estimates whether the next observed trading close is strictly higher than the reference close. During trading, this means today's close relative to the prior session. Only sessions through the latest completed daily price are used. Today's prices are excluded before 16:00 IST.
+`GET /api/stocks/RELIANCE/forecast` fits a separate XGBoost v3 model for each symbol on demand. It estimates whether the next observed trading close is strictly higher than the reference close. During trading, this means today's close relative to the prior session. Only sessions through the latest completed daily price are used. Today's prices are excluded before 16:00 IST.
 
 The forecast combines recent NSE closes with up to five years of daily Yahoo Finance open, high, low, close and volume data and Nifty 50 history. The backend caches extended data for six hours, refreshes on a new completed date and retries missing data after 15 minutes. Confirmed NSE closes take precedence on overlaps, including special sessions. Missing auxiliary fields go to XGBoost as missing values. When only NSE is available the model can work with recent closing prices alone. It requires 150 recent closes. Check the displayed date range and sample count.
 
@@ -33,7 +33,15 @@ The first 50 prices warm up 19 inputs, including multi-day returns, volatility, 
 
 ### Evaluation
 
-Run `python -m unittest backend.test_forecast` for offline tests. With internet access run `python -m backend.benchmark > comparison.csv` to replay the latest five blocks for all 50 symbols without creating audit records. The optional `--through YYYY-MM-DD` caps dates within the available rolling feeds. Providers can revise history and older dates roll out, so reruns may differ. The CPU Docker build targets Linux x86-64.
+Run `python -m unittest backend.test_forecast` for offline tests. With internet access run `python -m backend.benchmark > comparison.csv` to replay V1 and V3 on the latest five blocks for all 50 symbols without creating audit records. The optional `--through YYYY-MM-DD` caps dates within the available rolling feeds. Providers can revise history and older dates roll out, so reruns may differ. The CPU Docker build targets Linux x86-64.
+
+### XGBoost v3
+
+We compared 16 configurations (four combinations of depth, sampling and L1 penalty at 10, 20, 40 and 80 rounds) on the 250 sessions ending 8 December 2025. The highest directional accuracy was 51.48%. V3 uses 80 depth-two trees, 80% row sampling, 70% column sampling per tree and an L1 penalty of 1. The score multiplier of 0.19 estimates the slope near 50% from the earlier validation margins. It reduces extreme scores. The app keeps one XGBoost predictor per stock.
+
+[The V3 replay](reports/xgboost-v3.csv) uses the same later dates as V2 below. V3 got 6,369 of 12,500 correct (50.95%, Brier 0.24984), up 13 calls from V2. In the final 50 sessions it got 1,236 of 2,500 correct (49.44%), down 10 calls. These dates were previously reviewed for V2. Fresh forward results are needed to establish a reliable gain. Forecast records are separated by model version.
+
+### Previous V2 results
 
 For [the saved comparison](reports/xgboost-v2.csv), we tried four pooled and two per-stock parameter configurations on five earlier 50-session blocks ending 8 December 2025. The selected per-stock model uses 40 depth-two trees, a minimum child weight of 25 on full histories and L2 regularization of 20. A shrinkage estimate of 0.27 from those earlier predictions is applied to the raw margins. It is an approximation, not a guarantee of calibration.
 
