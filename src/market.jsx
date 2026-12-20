@@ -410,7 +410,6 @@ function ForecastDrivers({ factors }) {
 
 function Forecast({ symbol }) {
   const { data, error } = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/forecast`, 120_000);
-  const latest = data?.folds?.at(-1);
   return <section className="panel forecast">
     <div className="panel-title"><span className="panel-icon"><ChartNoAxesCombined size={17} /></span>
       <h2>Next session · {symbol}</h2></div>
@@ -428,37 +427,6 @@ function Forecast({ symbol }) {
             {data.samples < 400 && ' Limited history is available for this forecast.'}</small>
         </div>
         <ForecastDrivers factors={data.factors} />
-        <div>
-          <small>Walk-forward accuracy · {data.tested} sessions</small>
-          <p>XGBoost <strong>{percent(data.correct / data.tested)}</strong></p>
-          <p>Training majority <strong>{percent(data.baseline / data.tested)}</strong></p>
-          <p>Always higher <strong>{percent(data.always_up / data.tested)}</strong></p>
-          {data.folds.length > 1 && <p>Latest {data.block_size} sessions <strong>{latest.correct} / {data.block_size} correct</strong></p>}
-          {data.correct <= Math.max(data.baseline, data.always_up) && <b>Didn’t beat both baselines. </b>}
-          <details><summary>How we tested</summary>
-            <small>Starting {data.test_start}, we retrained before each block of {data.block_size} sessions using only earlier outcomes.
-              We count scores above 50% as higher, including weak signals. Training majority picks the more frequent outcome in each training period.</small>
-            {data.folds.map((row, i) => <p key={i}>Block {i+1} <strong>{row.correct} / {data.block_size} correct</strong></p>)}
-            <small>Brier score {data.brier.toFixed(4)} · Lower means smaller score errors. A constant 50% scores 0.2500.</small>
-          </details>
-        </div>
       </div>}
-    {!error && data && !data.message && <ForecastRecord symbol={symbol} version={data.model_version} />}
   </section>;
-}
-
-function ForecastRecord({ symbol, version }) {
-  const audit = useFeed(`/api/stocks/${encodeURIComponent(symbol)}/audit`, 120_000).data;
-  const records = (audit?.records || []).filter(r => r.model_version === version);
-  const settled = records.filter(r => r.actual_up !== null);
-  const hitRate = settled.length ? settled.filter(r => (r.probability > .5) === Boolean(r.actual_up)).length / settled.length : null;
-  return <div className="forecast-context">
-    <section><h3>Forecast record · XGBoost direction v3</h3>
-      <p>{records.length} saved forecasts · {settled.length} outcomes checked</p>
-      {hitRate !== null && <p>Observed direction accuracy <strong>{(hitRate*100).toFixed(1)}%</strong> across settled records</p>}
-      {records.slice(0,5).map(r=><p key={r.id}>{r.as_of} · {(r.probability*100).toFixed(1)}% higher · {r.actual_up === null ? 'Awaiting next close' : r.actual_up ? 'Closed higher' : 'Closed lower or flat'}</p>)}
-      {!records.length && <small>A forecast is recorded once per completed session.</small>}
-      <small>Includes only saved v3 forecasts. Outcomes update when fresh closing prices arrive.</small>
-    </section>
-  </div>;
 }
