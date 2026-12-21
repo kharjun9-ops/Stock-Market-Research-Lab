@@ -796,3 +796,5 @@ tbody tr.selected-row td:first-child { box-shadow: inset 2px 0 var(--accent); }
   .regime-grid h3 + p { min-height: 170px; }
   .regime-label { font-size: 22px; }
 }
+
+.chart-delay { color: #efc77d; font-size: 14px; margin: 12px 0; }

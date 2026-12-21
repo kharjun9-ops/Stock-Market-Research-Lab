@@ -1,3 +1,5 @@
+from unittest.mock import patch
+from . import market
 import unittest
 from datetime import datetime
 
@@ -23,3 +25,15 @@ class IntradayChartTests(unittest.TestCase):
                 for start, first, last in zip(starts[-days:], bars[::count], bars[count-1::count]):
                     self.assertEqual(first, [start, 100, 101 + size, 99, 100 + size])
                     self.assertEqual(last, [start + 24 * 900, 124, 126, 123, 125])
+
+    def test_today_candles_take_priority_over_history(self):
+        now = datetime(2026, 12, 21, 11, 35, tzinfo=IST)
+        row = [now.isoformat(), 872, 874, 871, 873]
+        with patch.object(market, "datetime", wraps=datetime) as clock, \
+                patch.object(market.time, "time", return_value=now.timestamp()), \
+                patch.object(market, "get_json", return_value={"data": {"candles": [row]}}) as fetch:
+            clock.now.return_value = now
+            result = market.upstox_bars("HDFCBANK", "1D")
+            self.assertIn("/intraday/", fetch.call_args.args[0])
+            fetch.assert_called_once()
+            self.assertEqual(result["points"], [[now.timestamp(), 873]])

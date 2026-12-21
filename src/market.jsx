@@ -149,6 +149,9 @@ function StockChart({ company, isSaved, toggleSave }) {
   const [period, setPeriod] = useState('1D');
   const resource = useChart(company.symbol, period);
   const data = resource?.data;
+  const latest = data?.candles?.at(-1)?.[0];
+  const tolerance = { '1D': 600, '5D': 2100, '1M': 7500 }[period];
+  const delayed = Boolean(latest && tolerance && company.updated_at - latest > tolerance);
   const iconTitle = isSaved ? 'Remove from watchlist' : 'Add to watchlist';
   return <section className="panel stock-panel" aria-label="Selected stock chart">
     <div className="stock-panel-heading">
@@ -168,6 +171,9 @@ function StockChart({ company, isSaved, toggleSave }) {
         {PERIODS.map(item => <button type="button" key={item} aria-pressed={period === item} onClick={() => setPeriod(item)}>{item}</button>)}
       </div>
     </div>
+    {delayed && <p role="status" className="chart-delay">
+      Chart delayed · Latest candle {dateLabel(latest)} · NSE quote {dateLabel(company.updated_at)}
+    </p>}
     {data?.candles?.length ? <Chart key={company.symbol + period} candles={data.candles} period={period} interval={data.interval}
       reference={period === '1D' ? data.previous_close : null} symbol={company.symbol} /> :
       <div className="chart-empty"><ChartNoAxesCombined size={27} /><span>{resource ? 'Chart data unavailable' : 'Loading price history…'}</span></div>}

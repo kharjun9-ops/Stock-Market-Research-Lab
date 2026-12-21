@@ -200,7 +200,10 @@ def _history(symbol, period, candles):
         return existing[1]
     providers = (nse_history, yahoo_history)
     if candles:
-        providers = (yahoo_bars, upstox_bars) if period == "1D" else (upstox_bars, yahoo_bars)
+        providers = (upstox_bars, yahoo_bars)
+    intraday = candles and period in ("1D", "5D", "1M")
+    best = None
+    quote_time = state["stocks"].get(symbol, {}).get("updated_at")
     for provider in providers:
         try:
             result = provider(symbol, period)
@@ -209,9 +212,20 @@ def _history(symbol, period, candles):
         except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
             logging.info("Chart %s %s via %s: %s", symbol, period, provider.__name__, error)
             continue
+        stamp = result["points"][-1][0]
+        if best is None or stamp > best["points"][-1][0]:
+            best = result
+        if not intraday or not quote_time:
+            break
+        tolerance = {"1D": 600, "5D": 2100, "1M": 7500}[period]
+        if quote_time - stamp <= tolerance:
+            break
+    if best:
+        if intraday and existing and existing[1]["points"][-1][0] > best["points"][-1][0]:
+            return {**existing[1], "cached": True}
         with chart_lock:
-            chart_cache[key] = (time.monotonic(), result)
-        return result
+            chart_cache[key] = (time.monotonic(), best)
+        return best
     return {**existing[1], "cached": True} if existing else {"points": [], "source": None}
 
 
@@ -405,7 +419,19 @@ def upstox_bars(symbol, period):
     end = datetime.now(IST).date()
     start = end - timedelta(days={"1D": 7, "5D": 20, "1M": 30}.get(period, 365))
     step = {"1D": "minutes/5", "5D": "minutes/30", "1M": "hours/2"}.get(period, "days/1")
-    url = f"https://api.upstox.com/v3/historical-candle/NSE_EQ%7C{ISINS[symbol]}/{step}/{end}/{start}"
-    data = get_json(url)["data"]["candles"]
+    base = "https://api.upstox.com/v3/historical-candle"
+    instrument = f"NSE_EQ%7C{ISINS[symbol]}/{step}"
+    today = []
+    if period in ("1D", "5D", "1M"):
+        try:
+            live = get_json(f"{base}/intraday/{instrument}")["data"]["candles"]
+            today = [b for b in live if datetime.fromisoformat(b[0]).astimezone(IST).date() == end]
+        except (ValueError, OSError, TypeError, KeyError, IndexError) as error:
+            logging.info("Upstox intraday %s: %s", symbol, error)
+    data = []
+    if period != "1D" or not today:
+        data = get_json(f"{base}/{instrument}/{end}/{start}")["data"]["candles"]
+    # candle_series deduplicates by timestamp, preferring the intraday update.
+    data = data + today
     rows = ((int(datetime.fromisoformat(b[0]).timestamp()), *b[1:5]) for b in data)
     return candle_series(symbol, period, rows, "Upstox")
